@@ -78,6 +78,8 @@ but not for the trust question. See README "Security findings" for the summary.
 | G15 | gce | verified | review | SmbiosPlatformDxe: SMBIOS tables from fw_cfg `etc/smbios/smbios-tables-uefi` (fallback `smbios-tables`), no PcdQemuSmbiosValidated gate; last-structure/done flags for SmbiosDxe | reconstructed from target | `bae73b0610` |
 | G16 | gce | observed | critical | TdxDxe: ~275 added lines in TdxDxe.c: fetches a TD quote from the VMM at boot (TDREPORT + GetQuote TDVMCALL via a shared buffer), enables TDX reduced-#VE mode and topology enumeration (TDCS_FIELD_CTL / TD features0), checks the VMM's x2APIC ID setup | target strings + ASSERT lines; none of it upstream | - |
 | G17 | gce | observed | review | NvmExpressDxe: `Supported` refuses Google NVMe controllers (vendor 0x1AE0) marked non-boot by a vendor-specific PCI capability (ID 9, dword+4 >= 5, dword+8 bit 0): " == Skipping NVMe disk that is not a boot disk" | target code + strings; not upstream | - |
+| U15 | backport | verified | none | `33f517445b` SmbiosDxe: pointer and buffer overflow (CodeQL) fixes | upstream 2022-11-08 Erich McMillan, in 202305 | `68b4c02da8` |
+| G18 | gce | verified | none | SmbiosDxe: handle-in-use check only after installation (Flag2); SMBIOS tables built only at the last record (Flag1) | reconstructed from target | `50fa708cd8` |
 | F1 | build (FDF/DSC) | verified (layout) | review | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | none | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | none | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -668,8 +670,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-22): **IDENTICAL; 43 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-22): **IDENTICAL; 42 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
@@ -694,6 +696,7 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | VirtioScsiDxe | accepts devices reporting MaxChannel 1 (driver still uses channel 0 only) | GCE | none | G13 |
 | PciHotPlugInitDxe | IO-window changes; reservation hints also from Google (0x1AE0) bridges | upstream 2023 + GCE | review | U14, G14 |
 | SmbiosPlatformDxe | SMBIOS tables from GCE fw_cfg file `etc/smbios/smbios-tables-uefi`; upstream's validation gate removed; flags to SmbiosDxe | GCE | review | G15 |
+| SmbiosDxe | CodeQL overflow fixes; table publication deferred to the last record, duplicate-handle check only after installation (GCE flags) | upstream 2022-11 + GCE | none | U15, G18 |
 
 Open (found, not yet reproduced):
 - TdxDxe (G16): every TdxDxe.c ASSERT after line 112 is 275 lines later in the image (upstream's TdxDxe.c
@@ -720,6 +723,8 @@ Open (found, not yet reproduced):
   GCE PlatformDxe).
 
 Problems encountered (method notes):
+- An upstream commit can be present even when the first ASSERTs do not move (U15 changes lines only
+  below them): check every ASSERT site, not the first.
 - Line numbers are bytes: every ASSERT carries `__LINE__`, so a reconstruction must also match line
   counts; comments marked "ours" fill lines whose content the image cannot show.
 - `static` vs not, `volatile`, declaration order and if/else shape all change codegen; the image is

@@ -79,11 +79,11 @@ evidence for every row: `PATCHES.md`.
 
 | Area | Status |
 |---|---|
-| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 43 not-yet-matching modules gives the target's SHA-256 |
-| Base | edk2-stable202302 (`f80f052277`), 42 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
+| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 42 not-yet-matching modules gives the target's SHA-256 |
+| Base | edk2-stable202302 (`f80f052277`), 44 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
 | Toolchain | Identified and pinned: LLVM trunk of 2026-07-17 (Chromium snapshot 24-init-211), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
 | Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
-| Modules, PE level (`make compare`) | 73 of 112 byte-identical |
+| Modules, PE level (`make compare`) | 74 of 112 byte-identical |
 | Modules, FFS level (`tools/ffscompare.py`) | 79 of 124 identical (includes the binary stand-ins below) |
 | ResetVector / SEC metadata | Byte-identical (U9, U10) |
 | Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |

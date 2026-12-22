@@ -297,6 +297,13 @@ Module internals (COMPLETE decode):
     &Event[data_41f6d0]) -> sub_4057f8 is the REAL SVAM pointer-conversion handler.
   sub_404d3e = PvUefiKernelPageTablesEnabled (DEBUG-only in HLIL; j_sub_404d3e thunk used at entry step 7).
   sub_405e28 = module lib-constructor wrapper (ProcessLibraryConstructorList, AutoGen.c asserts).
+  sub_4057f8 = REAL SVAM handler: gRT->ConvertPointer(0,&state[data_41f6b0]); gRT->ConvertPointer(0,
+    &mRegisteredFn[data_41f6a8]); data_41f6d8=1. (gRT = data_409098; +0x40 = ConvertPointer.)
+  sub_40565d = proto#2 method: default EFI_NOT_READY (0x8000000000000006); if mRegisteredFn!=0: if
+    data_41f6c8!=0 return EFI_ALREADY_STARTED (0x14); else EFI_WRITE_PROTECTED (0x8)-ish over state
+    data_41f6b8/c8 -- a stateful query/commit on the registration block (exact HLIL incomplete; refine
+    at build-diff). State block data_41f6a8..d8: a8=registered GetVariable fn, b0=state ptr, b8/bc/c0/c4/c8
+    = counters/flags, d8 = "virtual" flag.
 TODO to build it: (a) the 2 GCE protocol GUIDs (CD3D0A05.. and 81D1675C..) -> GooglePkg.dec [Protocols]
 + their interface structs (data_409000/data_409008 contents); (b) handlers sub_40583b (ExitBootServices),
 j_sub_404d3e/sub_404d3e (SVAM; note sub_404d3e also carries the "PvUefiKernelPageTablesEnabled" DEBUG --
