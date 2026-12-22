@@ -68,8 +68,9 @@ but not for the trust question. See README "Security findings" for the summary.
 | U12 | backport (adapted) | verified | none | CLANGDWARF HII resource sections: `11f62f4cc0`, `ecbc394365`, `c6f47e678f` (OBJCOPY_PATH, RC_PATH=llvm-objcopy, no CLANGGCC rule family); IA32/X64 only | upstream 2023-05-09, Rebecca Cran; LogoDxe `.rsrc` | `2e9a8194ae` |
 | G8 | gce | observed | none | `VirtioLib` `VirtioRingInit`: used-ring start computed as `ptr + ((Base - ptr) & 0xFFF)` instead of upstream `Base + ALIGN_VALUE(ptr - Base, 4K)`; makes the function ~10 bytes longer in every virtio driver | target code (VirtioRngDxe: only differing function) | - |
 | G9 | gce | verified | none | `OvmfPkg/SataControllerDxe` `IdeInitSetTiming`: program PIIX3/PIIX4 IDE timing registers (0x40/0x42 bit 15) instead of upstream's no-op | reconstructed from target | `900e19ac2f` |
-| G10 | gce | reconstructed (WIP) | review | CC detection: `ConfidentialComputingGuestHas` probes CPUID 0x8000001F + SEV_STATUS MSR instead of `PcdConfidentialComputingGuestAttr`; `MemEncryptTdxIsEnabled` = cached `TdIsEnabled()` | reconstructed from target | `faf1830cc2` |
+| G10 | gce | verified | review | CC detection: `ConfidentialComputingGuestHas` probes CPUID 0x8000001F + SEV_STATUS MSR instead of `PcdConfidentialComputingGuestAttr`; `MemEncryptTdxIsEnabled` = cached `TdIsEnabled()` | reconstructed from target | `faf1830cc2`, `2ef64f6613` |
 | G11 | gce | verified (functions) | review | `QemuFwCfgDxeLib` constructor: fw_cfg `etc/csm-boot`, `etc/disable-csm`, `goog/early-pci` into the B7 PCDs | reconstructed from target | `5e7405dda3` |
+| G12 | gce | verified | none | BaseMemEncryptSevLib (Dxe/Pei/Sec) INFs list `PcdOvmfPvUefiSharedMemBase/Size` (+18 AutoGen.c lines in every module linking it) | AutoGen ASSERT line offsets correlated with the library set | `55ae4f15ee` |
 | F1 | build (FDF/DSC) | verified (layout) | review | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | none | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | none | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -566,7 +567,16 @@ but not for the trust question. See README "Security findings" for the summary.
 - G10: `MemEncryptTdxIsEnabled` exact. `ConfidentialComputingGuestHas`: decode `(msr & 7) ? (SNP ?
   0x102 : ES ? 0x101 : 0x100) : 0` exact; the image keeps the attribute in a register and stores it once,
   ours stores 0 first (78%). `mCurrentAttr`/`mCurrentAttrRead` are non-static in the image.
-- QemuRamfbDxe: 26412 -> 2153 differing bytes. Remaining in all these modules: AutoGen.c line offsets
+- G10 rev 2 (exact): the probe is inline in `ConfidentialComputingGuestHas` (store 0 if the CPUID leaf is
+  missing or SEV unsupported; if any SEV_STATUS bit is set store SNP/ES/SEV by priority; otherwise no
+  store), `volatile UINT64 mCurrentAttr` declared after a non-static `BOOLEAN mCurrentAttrRead`; the TDX
+  cache globals non-static.
+- G12: the remaining AutoGen.c offset. Collected for every module (first constructor ASSERT line, target
+  minus ours): exactly the modules linking BaseMemEncryptSevLib are +18 or more, all others 0 apart from
+  the TPM modules and modules with a different constructor count. +18 = two FixedAtBuild PCDs (9 AutoGen
+  lines each); the PvUefi request-region pair, listed in the three SEV library INFs.
+- Result: QemuRamfbDxe and QemuKernelLoaderFsDxe byte-identical; baseline 49 -> 47, PE-identical 67 -> 69.
+- Earlier: QemuRamfbDxe 26412 -> 2153 differing bytes after G10/G11 rev 1. Remaining in all these modules: AutoGen.c line offsets
   (more FixedAtBuild PCDs listed by linked libraries in GCE's tree; +18 = two such PCDs, possibly the
   PvUefi pair) which shift every constructor ASSERT line in `ProcessLibraryConstructorList`.
 
@@ -651,8 +661,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-22): **IDENTICAL; 49 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-22): **IDENTICAL; 47 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.

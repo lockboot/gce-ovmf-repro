@@ -80,14 +80,35 @@ All Tier 0/1 leaves are in PvUefiLib.c and match the target's logic (verified vi
 PvUefiCall: LIVE logic now fully matches the target (subq $0x28 frame, in-place/fixed split, both ASSERTs
 503/504, PcdGet64 memory loads, poll loop, copy-back). The CSE residual (pushq %rbx) is GONE.
 
-*** OPEN (byte-only) -- UsePortIoCall constant-fold elides dead PortIO code ***
-sub_89cf2c PvUefiUsePortIoCall is literally `xorl eax,eax; ret` (returns FALSE) in the image, yet the
-image KEEPS the dead PortIO gate in PvUefiCall and the dead `|| UsePortIoCall()` in sub_89cf0c. My clang
-(same 24-init-211) IPSCCPs the constant FALSE and elides both dead paths -- noinline does NOT stop IPSCCP
-of the return value. Functionally identical (PortIO path never taken). Byte gap = the elided dead calls.
-Unresolved why Google's clang keeps them (not -fsemantic-interposition; same TU; literal return). Options
-for the final byte pass: force opacity (volatile read -- but then UsePortIoCall itself stops matching its
-xorl/ret), or find the real build knob. DEFERRED -- functional correctness is the bar for now.
+*** RESOLVED (major) -- dead code behind opaque externals = a SEPARATE GCE library ***
+The constant-returning predicates PvUefiLib references are NOT defined in PvUefiLib.c; they live in a
+SEPARATE object. Because EDK2 does not LTO, clang compiling PvUefiLib.c sees only their extern decl, cannot
+constant-fold, and KEEPS every dead branch they guard -- byte-for-byte like the image. CONFIRMED by test:
+making PvUefiUsePortIoCall extern-only restored PvUefiCall's dead PortIO gate exactly (callq IsConfidential;
+je; callq UsePortIoCall; je; DEBUG+PortIOCall). Reproduced by putting these in their own TU
+(GooglePkg/Library/PvUefiLib/PvUefiConfig.c) -- a stand-in for GCE's feature/telemetry library.
+Members of that separate lib (all constant/flag predicates, features OFF in this build):
+  - PvUefiUsePortIoCall (sub_89cf2c)         __pure -> FALSE   [gates the PortIO path]
+  - telemetry-enabled gate (sub_404102)       __pure -> FALSE   [gates the 0x30/0x31 variable telemetry]
+  - sub_4043ee -> data_4090b2 (runtime flag), sub_89c244 __pure -> FALSE
+  - the log sink itself (sub_4040ff, takes event code + file/line) -- the "sub_40ff" call in the vars
+RULE: any constant/flag predicate that the image calls (not inlines) belongs in PvUefiConfig.c (separate
+TU), declared extern in PvUefiLib.c. This single structural fact byte-fixes the PortIO gate, sub_89cf0c's
+`|| UsePortIoCall()`, and the variable telemetry blocks. FLAG TO PEER: PvUefiLib depends on a GCE
+feature/telemetry library (DSC library-set); real name TBD. Variable functions still need the dead
+0x30/0x31 telemetry blocks added (entry event 0x30, exit 0x31, gated by sub_404102) for full byte-match.
+
+## STEP 3 -- variable API reconstructed (functionally correct; EFIAPI)
+
+All five in PvUefiLib.c, verified building + structurally vs target (RuntimeDxe RVA = BN addr - 0x400000):
+  PvUefiGetVariable (sub_404e73/sub_89cb7d), PvUefiSetVariable (sub_4051e2), PvUefiGetNextVariableName
+  (sub_40504f/sub_89cd59), PvUefiQueryVariableInfo (sub_40532c), PvUefiRegisterLockedVariable (sub_405426).
+All EFIAPI (args rcx/rdx/r8/r9/stack). Meat matches (InitRequest, PvUefiMaxDataSize, StrnCpyS, GUID struct-
+copy, PvUefiCall, status in Header.RequestSize, CopyMem). Known byte gaps: (1) entry null-guard compiled
+branchless vs the image's split check (try nested-if later); (2) the dead 0x30/0x31 telemetry blocks
+(pending the PvUefiConfig telemetry externs). Peer confirmed partial matches OK for the first G21+G23 merge.
+
+## BUILD-DIFF RESULTS (instruction-exact so far; byte-identity gated on final line layout)
 
 ## STEP 2 DONE -- InitRequest INSTRUCTION-EXACT (sub_89ca84)
 
