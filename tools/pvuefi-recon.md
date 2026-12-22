@@ -11,45 +11,117 @@ Branch: `pvuefi-repro` off goog-repro `a0bc8d210b`. Integrator: the OVMF-build s
 Register block: I/O ports **0xAD80 + 4*Reg**, 32-bit. Under TDX these IoRead32/IoWrite32 go through the
 TDX IoLib path so the host sees every access.
 - `PvUefiRead(Reg)`  = sub_89c32d = `IoRead32 ((Reg << 2) + 0xAD80)`.
+  Body: `DEBUG((DEBUG_VARIABLE, "PvUefi: %a Ln%d\n", __func__, __LINE__)); return IoRead32((Reg<<2)+0xAD80);`
 - `PvUefiWrite(Reg, Data)` = sub_89c2d9 = `IoWrite32 ((Reg << 2) + 0xAD80, Data)`.
+  Body: `DEBUG((DEBUG_VARIABLE, "PvUefi: %a Ln%d - data=0x%Lx\n", __func__, __LINE__, Data)); IoWrite32(...);`
+  Arg order in the HLIL: sub_89c2d9(Data @ rsi [arg1], Reg @ rdi [arg2]) -> source is PvUefiWrite(Reg, Data).
+
+KEY for line-layout reconstruction: nearly every PvUefiLib function opens with the trace macro
+  DEBUG ((DEBUG_VARIABLE /*0x100*/, "PvUefi: %a Ln%d...\n", __func__, __LINE__, ...))
+so each emits __func__ (exact fn name) + __LINE__. Together with the ASSERT line map this pins the source
+line of many functions -> reconstruct PvUefiLib.c's line layout BEFORE writing bodies, so __LINE__ and the
+ASSERT line numbers match. DEBUG levels seen: 0x100 DEBUG_VARIABLE (trace), 0x80000000 DEBUG_ERROR (ASSERT).
+Collect every "PvUefi: %a Ln%d" call's (func, line) across PvUefiPei/RuntimeDxe/SecurityStubDxe to build
+the full line table. NOTE: BN HLIL (.txt) does NOT surface the __LINE__ immediate (folded into unshown
+varargs) -- read it from the disasm work/pvuefi/<MOD>.llvm.s: find each call to the DebugPrint thunk and
+read the `mov $<line>, %rNN` (3rd/4th int arg = __LINE__) loaded just before it. Trace-site counts:
+PvUefiPei 9, PvUefiRuntimeDxe 14, SecurityStubDxe 14 (overlapping, since PvUefiLib.c is shared -> ~20
+distinct fns). Combined with the 13 ASSERT lines this reconstructs PvUefiLib.c's line layout.
 
 `PvUefiCall()` = sub_89c881:
 - `mRequest` (the PVUEFI_REQUEST_V1 buffer) = global `data_89f1a0`; copy size **0x145b0 bytes (83376)**
-  = sizeof(PVUEFI_REQUEST_V1). Bounded by FixedAtBuild `PcdOvmfPvUefiSharedMemSize` (assert in InitRequest).
+  = sizeof(PVUEFI_REQUEST_V1). Bounded by FixedPcdGet64(PcdOvmfPvUefiSharedMemSize)=0x20000 (assert 504).
 - Predicate `sub_89cf0c()` selects the path:
-  - ==0 FIXED path: request-PA global `data_89e190` defaults to **hardcoded 0x1600000** (assert
-    PvUefiLib.c:0x1f7=503); `CopyMem(0x1600000, &mRequest, 0x145b0)`; `PvUefiWrite(0, 0x1600000)`; poll
-    `PvUefiRead(0) & 3` while ==2 (busy); `CopyMem(&mRequest, 0x1600000, 0x145b0)` response back
-    (assert PvUefiLib.c:0x20c=524). VA used for the copy is `data_8b4750`.
+  - ==0 FIXED path: request-PA global `data_89e190` defaults to **FixedPcdGet64(PcdOvmfPvUefiSharedMemBase)
+    = 0x1600000** (NOT a literal -- a FixedAtBuild PCD, see below; assert PvUefiLib.c:503);
+    `CopyMem(0x1600000, &mRequest, 0x145b0)`; `PvUefiWrite(0, 0x1600000)`; poll `PvUefiRead(0) & 3`
+    while ==2 (busy); `CopyMem(&mRequest, 0x1600000, 0x145b0)` response back (assert PvUefiLib.c:524).
+    VA used for the copy is `data_8b4750`.
   - !=0 SHARED path: request-PA = `mRequestSharedPA` (`data_89e188`), `mRequestSharedVA` allocated via
     AllocateSharedPages + MemEncrypt SetMemorySharedOrPrivate; no copy-back (host writes in place).
 - `PvUefiWrite(0, RequestPA)` kicks the call; `PvUefiRead(0) & 3` status (2 = busy).
 
-Globals: data_89f1a0 mRequest; data_89e190 fixed request PA (0x1600000); data_8b4750 fixed request VA;
-data_89e188 mRequestSharedPA; (mRequestSharedVA nearby). data_89e198 = feature word (PortIO sizes).
+Globals: data_89f1a0 mRequest; data_89e190 fixed request PA (FixedPcdGet64 PcdOvmfPvUefiSharedMemBase =
+0x1600000); data_8b4750 fixed request VA; data_89e188 mRequestSharedPA; (mRequestSharedVA nearby).
+data_89e198 = feature word (PortIO sizes).
 
-## Tokens 6/7 = PvUefi fixed request region (CONFIRMED, owned by the OVMF-build session)
+## FixedAtBuild PCDs consumed by PvUefiLib (CONFIRMED, peer added them to OvmfPkg.dec @ 591b705b0d)
 
-PvUefiLib does NOT PcdGet them. They are the fixed request region: PlatformPei sets base=0x1600000
-(token 6) and size=0x20000 / 128 KiB (token 7) via PcdSet64S at two sites (AmdSev.c SEV path right after
-the GHCB tokens 3/4; IntelTdx.c TDX path), each with ASSERT_RETURN_ERROR. DxeIpl reads 3/4/6/7 together
-and maps them shared. Size 0x20000 covers the 0x145b0 request. The peer renames them
-PcdPvUefiRequestBase/PcdPvUefiRequestSize (same sort slot) + lists PlatformPei.inf as producer, as a B7
-follow-up on goog-repro; I rebase pvuefi-repro onto the new tip afterward. NOT my scope: PCDs,
-PlatformPei, DxeIpl are the OVMF-build session's (GCE patches of those modules).
+PvUefiLib.c (my scope) uses FixedPcdGet64 on BOTH, pulled in via my PvUefiLib.inf [FixedPcd]:
+- gUefiOvmfPkgTokenSpaceGuid.PcdOvmfPvUefiSharedMemBase | 0x1600000 | UINT64 | 0x7f000012  (request PA;
+  name is ours, image only shows the value; the old "hardcoded 0x1600000" was wrong -- it's this PCD).
+- gUefiOvmfPkgTokenSpaceGuid.PcdOvmfPvUefiSharedMemSize | 0x20000   | UINT64 | 0x7f000013  (assert 504
+  bound; name from the ASSERT string verbatim).
+AutoGen emits FixedAtBuild constants ALPHABETICALLY -> Base (0x77c0) before Size (0x77c8) in .rodata,
+matching the image (peer: AmdSevDxe cmpq $0x145af,0x77c8 = sizeof-1 vs Size; movq 0x77c0 -> request PA).
+For byte-match: load both via FixedPcdGet64 so clang emits the same rip-relative .rodata loads (NOT
+immediates). Watch for MORE FixedAtBuild constants adjacent to 0x77c0/0x77c8 in .rodata -> tell peer.
 
-## Variable calls (PvUefiRuntimeDxe) + request block layout (partial)
+## Dynamic request-region PCDs (peer's scope: PlatformPei/DxeIpl, NOT PvUefiLib)
 
-The request block is a fixed global `mRequest` (PvUefiRuntimeDxe data_40a0f8..). GetVariable path
-(sub_404e73 = PvUefiGetVariable) maps it:
-- +0x00 data_40a0f8 : status/result (read back after the call = EFI_STATUS)
-- +0x08 data_40a100 : Name  CHAR16[0x40] (0x80 bytes) -- StrnCpyS(name, 0x80, VariableName, 0x7f)
-- +0x108 data_40a200: VendorGuid (EFI_GUID, 16B)
-- +0x118 data_40a210: Attributes (UINT32)
-- +0x120 data_40a218: DataSize (UINTN)
-- +0x128 data_40a220: Data[] (payload, capped to max from sub_404c21())
-Call sets code via sub_404c45(1) (GetVariable = PVUEFI_CALL 1?) then invokes sub_404a42 (the
-PvUefiCall wrapper). Clamps DataSize to a max ("Changing data size to maximun size: %d").
+Separate from the FixedAtBuild pair above: PlatformPei sets dynamic PcdPvUefiRequestBase (0x1600000) /
+PcdPvUefiRequestSize (0x20000) via PcdSet64S (AmdSev.c SEV path after GHCB tokens 3/4; IntelTdx.c TDX
+path), each ASSERT_RETURN_ERROR; DxeIpl reads 3/4 + these and maps the region shared. Peer's hypothesis:
+GCE PlatformPei copies the FixedAtBuild values into these dynamic PCDs for DxeIpl's consumption. PvUefiLib
+itself does NOT touch the dynamic pair. NOT my scope: PCDs, PlatformPei, DxeIpl = the OVMF-build session.
+
+## PVUEFI_REQUEST_V1 layout (DERIVED, CONFIRMED across PvUefiPei + PvUefiRuntimeDxe)
+
+mRequest is a fixed global (PvUefiPei data_89f1a0; PvUefiRuntimeDxe data_40a0f0). Both linkers use the
+IDENTICAL struct. (NB: the earlier RuntimeDxe note used data_40a0f8 as "+0x00" -- that is actually the
++0x08 Status field; true base is data_40a0f0, so those offsets were all low by 8. Corrected below.)
+
+HEADER (0x10 bytes), from InitRequest (PvUefiPei sub_89ca84):
+- +0x00 UINT32 Version   = 1                       (data_89f1a0 = 1)
+- +0x04 UINT32 CallCode  = PVUEFI_CALL             (data_89f1a4 = arg1)
+- +0x08 UINT64 RequestSize/Status  (data_89f1a8). InitRequest poisons it to EFI_UNSUPPORTED
+  (0x8000000000000003 = -0x7ffffffffffffffd), then sets it to the request size ONLY if the feature word
+  data_89e198 has bit16 or bit17: size = (bit17 ? 0x145b0 : 0x45b0). Debug: "mRequest.Header.RequestSize".
+  On return the host overwrites +0x08 with EFI_STATUS -> every caller does `result = mRequest.Header.Status`.
+  InitRequest body: ZeroMem(&mRequest, 0x145b0) [sub_89a666]; set Version/CallCode/RequestSize;
+  if (mRequestSharedPA==0) mRequestSharedPA = &mRequest  [data_89e188].
+
+UNION @ +0x10 (one arm per call; sizes from StrnCpyS char-counts x2):
+- GetVariable (CallCode 1): +0x10 CHAR16 Name[0x80] (StrnCpyS 0x80 chars); +0x110 EFI_GUID VendorGuid;
+  +0x120 UINT32 Attributes; +0x128 UINTN DataSize; +0x130 UINT8 Data[] (capped to max = sub_89ca60()).
+- GetNextVariableName (CallCode 2): +0x10 UINT64 NameSize; +0x18 CHAR16 Name[0x80] (StrnCpyS 0x80 chars);
+  +0x118 EFI_GUID VendorGuid. (NO Attributes/DataSize/Data arm here -- different shape, overlaps GetVariable.)
+- SetVariable (CallCode 3): SAME arm as GetVariable (+0x10 Name[0x80], +0x110 Guid, +0x120 Attributes,
+  +0x128 DataSize, +0x130 Data). Body (RuntimeDxe sub_4051e2): InitRequest(3); if DataSize>=max(sub_404c21)
+  -> EFI_INVALID_PARAMETER; StrnCpyS Name; copy Guid; set Attributes,DataSize; CopyMem(&req.Data,Data,
+  DataSize) [sub_4018dc]; PvUefiCall; return req.Status.
+- QueryVariableInfo (CallCode 4): distinct arm: +0x10 UINT32 Attributes (in); +0x18 UINT64 MaxStorageSize
+  (out); +0x20 UINT64 RemainingStorageSize (out); +0x28 UINT64 MaxVariableSize (out). Body (sub_40532c):
+  InitRequest(4); req.Attributes=arg1; PvUefiCall; *MaxStorage=+0x18; *Remaining=+0x20;
+  *MaxVarSize=min(+0x28, sub_404c21()); return 0 (always EFI_SUCCESS).
+- RegisterLockedVariable (CallCode 0xc=12): arm = {+0x10 Name[0x80], +0x110 Guid}. Body (sub_405426):
+  InitRequest(0xc); StrnCpyS Name; copy Guid; PvUefiCall; return req.Status. Args (CHAR16* Name, EFI_GUID* Guid).
+- Pkcs7GetSigners: has fields .BufferSize, .CertSize (asserts 1259/1260:
+  InitialBufferSize==mRequestWrapper.mRequestStruct.Pkcs7GetSigners.BufferSize, same for CertSize).
+
+PVUEFI_CALL enum (confirmed from InitRequest arg at each caller; InitRequest = sub_404c45 in RuntimeDxe,
+sub_89ca84 in PvUefiPei):
+  1  = GetVariable
+  2  = GetNextVariableName
+  3  = SetVariable
+  4  = QueryVariableInfo
+  6  = AuthenticodeVerify
+  0xc= RegisterLockedVariable
+  (5, 7-0xb, 0xd+ : TBD -- Pkcs7GetSigners/X509GetTbsCert/GetFirmwareInfo/Log*/SetMode likely fill these.)
+Helpers shared by all callers: sub_404c21()=max data payload size (RuntimeDxe); sub_404c45(code)=InitRequest;
+sub_404a42()=PvUefiCall; sub_4018dc=CopyMem; sub_401b9d=StrnCpyS.
+
+PvUefiPei callers (sub_ -> semantics):
+- sub_89cb7d GetVariable(Name,Guid,Attr,DataSize,Data): EFI_INVALID_PARAMETER if Name|Guid|DataSize NULL;
+  InitRequest(1); clamp DataSize to sub_89ca60(); StrnCpyS Name; copy *Guid; if Data!=0 set DataSize;
+  PvUefiCall; if status>=0: out = DataSize; if caller buf < out -> BUFFER_TOO_SMALL & writeback; else
+  CopyMem(Data, &req.Data, out), if Attr!=0 *Attr = req.Attributes, return host status.
+- sub_89cd59 GetNextVariableName(NameSize,Name,Guid): EFI_INVALID_PARAMETER if any NULL; InitRequest(2);
+  req.NameSize=*NameSize; StrnCpyS Name; copy *Guid; PvUefiCall; if ok: need = StrLen(req.Name)*2+2;
+  if *NameSize<need -> *NameSize=need, BUFFER_TOO_SMALL; else copy Guid out, StrnCpyS Name out, return 0.
+- sub_89cf2f = public PvUefiGetVariable wrapper (6 args; drops arg1) -> sub_89cb7d(arg2..arg6).
+- sub_89cf58 = public PvUefiGetNextVariableName wrapper (4 args; drops arg1) -> sub_89cd59(arg2..arg4).
+- sub_89ceec = "use shared mem?" = sub_899622() || sub_89c253(); sub_89cf0c = !sub_89ceec() (path predicate).
 
 Signatures recovered so far (for PvUefiLib.h -> unblocks peer B13; ABI TBD, likely EFIAPI):
 - EFI_STATUS PvUefiGetVariable (CHAR16 *Name, EFI_GUID *Guid, UINT32 *Attributes, UINTN *DataSize, VOID *Data)
@@ -111,8 +183,9 @@ Where to read each function (sub_ addrs are per-module; PvUefiLib.c is recompile
     GetNextVariableName sub_40504f, QueryVariableInfo sub_40532c (request block global at data_40a0f8..).
   Crypto -> SecurityStubDxe.txt: Pkcs7GetSigners sub_407174, X509GetTbsCert sub_407462,
     AuthenticodeVerify sub_407002 (CALL code 6). GCE BaseCryptLib AuthenticodeVerify = sub_41152b.
+  RegisterLockedVariable (CallCode 0xc) -> PvUefiRuntimeDxe.txt sub_405426 (DECODED: Name+Guid only).
   Still to find: PvUefiGetFirmwareInfo (asserts 1414/1418, DataSize==sizeof(FirmwareVersion)),
-    PvUefiLogBootInfo, PvUefiLogModuleLoadEvent (DxeCore), PvUefiRegisterLockedVariable, PvUefiSetMode,
+    PvUefiLogBootInfo, PvUefiLogModuleLoadEvent (DxeCore), PvUefiSetMode,
     PvUefiKernelPageTablesEnabled, PvUefiGoneVirtual, the shared-page alloc path.
 
 PvUefiLib.c ASSERT line map (EXACT exprs; container has llvm-objdump at /opt/llvm-tools/bin now, so
@@ -125,8 +198,8 @@ Map so far (union of PvUefiPei+PvUefiRuntimeDxe+SecurityStubDxe):
   423  data == 1
   425  data == portio_size
   488  !(Status < 0)                        [status check after a call]
-  503  mRequestSharedPA != 0
-  504  sizeof (PVUEFI_REQUEST_V1) <= _gPcd_FixedAtBuild_PcdOvmfPvUefiSharedMemSize
+  503  mRequestSharedPA != 0    [after default to FixedPcdGet64(PcdOvmfPvUefiSharedMemBase)=0x1600000]
+  504  sizeof (PVUEFI_REQUEST_V1) <= FixedPcdGet64(PcdOvmfPvUefiSharedMemSize)  [0x145b0 <= 0x20000]
   524  mRequestSharedVA != ((void *) 0)
   629  !(Status < 0)                        [shared-page alloc]
   646  !PvUefiGoneVirtual ()
@@ -138,16 +211,22 @@ Map so far (union of PvUefiPei+PvUefiRuntimeDxe+SecurityStubDxe):
   3 above); find the linker and re-run assertlines. File >= ~1420 lines. These 1259/1260 asserts also
   nail the request struct path name: mRequestWrapper.mRequestStruct.Pkcs7GetSigners.{BufferSize,CertSize}.
 
-PVUEFI_REQUEST_V1: 0x145b0 bytes; Header {RequestSize, ...} + PVUEFI_CALL code + union
-  mRequestWrapper.mRequestStruct.{GetVariable,...,Pkcs7GetSigners{BufferSize,CertSize},...}. Derive the
-  union field-by-field from each caller's stores into the request block (GetVariable layout already in
-  "Variable calls" above). Call codes: GetVariable=1 (sub_404c45(1)), AuthenticodeVerify=6.
+PVUEFI_REQUEST_V1: 0x145b0 bytes. Authoritative layout = the "## PVUEFI_REQUEST_V1 layout (DERIVED)"
+  section near the top of this file (header 0x10 bytes + union @ +0x10). Variable arms (Get/Set/Next/
+  Query/RegisterLocked) + CallCode enum DONE. Still TBD: crypto arm byte offsets (Pkcs7GetSigners has
+  .BufferSize/.CertSize; staged via helper sub_406ceb), GetFirmwareInfo/Log arms. Google's internal field
+  path is mRequestWrapper.mRequestStruct.<Call>.<field> (from asserts 1259/1260).
 
 NEXT ACTIONS (in order):
-  1. Finish deriving PVUEFI_REQUEST_V1 (header + per-call union) from the callers.
-  2. Finalize PvUefiLib.h (add firmware/log once decoded); commit-ready with G21.
-  3. Reconstruct PvUefiLib.c (one .c per function under GooglePkg/Library/PvUefiLib/) matching the ASSERT
-     line map; verify per function with fndiff against the three reference modules.
+  1. [DONE] PVUEFI_REQUEST_V1 header + variable union + CallCode enum derived (see top section).
+     Remaining sub-item: crypto arm offsets + GetFirmwareInfo/Log arms -- fill as those fns get decoded.
+  2. [DONE] PvUefiLib.h drafted + reconciled: variable API, RegisterLockedVariable, 3 crypto calls all in.
+     Remaining: add firmware/log prototypes once decoded. Commits with G21. Rebased onto goog-repro 591b705b0d.
+  3. [ACTIVE] Reconstruct PvUefiLib.c (one .c per function under GooglePkg/Library/PvUefiLib/) matching the
+     ASSERT line map; non-static EFIAPI per tools/reconstruct-module.md. Start with transport (PvUefiRead/
+     Write/Call -- smallest, fully decoded; uses FixedPcdGet64 on PcdOvmfPvUefiSharedMemBase/Size via
+     PvUefiLib.inf [FixedPcd]). Verify per function with fndiff against the three reference modules.
+     Need first: GooglePkg.dec + GooglePkg/Library/PvUefiLib/PvUefiLib.inf scaffold.
   4. PvUefiRuntimeDxe from source (G23) as first proof (smallest consumer); then PvUefiPei (G22); drop
-     each from extract-blobs.py (tell peer to mirror). Rename tokens is the PEER's (B7 follow-up), not mine.
+     each from extract-blobs.py (tell peer to mirror). PCDs/PlatformPei/DxeIpl are the PEER's, not mine.
   5. Per piece: make compare IDENTICAL (or baseline-blobs tracks it), send peer SHA + baseline line.

@@ -20,8 +20,13 @@ def cstrings(pe):
     nsec, optsz = struct.unpack_from("<HxxxxxxxxxxxxH", pe, e + 6)
     off = e + 24 + optsz
     secs = [struct.unpack_from("<8sIIII", pe, off + 40 * i) for i in range(nsec)]
+    magic = struct.unpack_from("<H", pe, e + 24)[0]
+    # XIP images (PEI/SEC) are rebased: objdump prints ImageBase + RVA.
+    base = struct.unpack_from("<Q", pe, e + 24 + 24)[0] if magic == 0x20B else struct.unpack_from("<I", pe, e + 24 + 28)[0]
 
     def at(rva):
+        if rva >= base > 0:
+            rva -= base
         for _n, _vs, va, rs, ro in secs:
             if va <= rva < va + rs:
                 s = pe[ro + rva - va:]

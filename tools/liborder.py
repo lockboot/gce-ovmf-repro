@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Re-run BaseTools' library ordering for one module offline, to test library-set hypotheses.
 
-usage: liborder.py <edk2 dir> <module build dir> [--edge Lib:Class]... [--ctor Lib] [--noctor Lib]
+usage: liborder.py <edk2 dir> <module build dir> [--edge|--drop Lib:Class]... [--ctor|--noctor Lib]
 
 <module build dir> is Build/.../X64/<path>/<Module> (its GNUmakefile lists the resolved library
 instances). Re-implements WorkspaceCommon.GetModuleLibInstances: discovery by popping a consumer
 stack and walking each INF's [LibraryClasses] in order, ConsumedBy edges, the constructor-aware
 topological sort, then reverse. Prints the resulting library order (the link order and the
 constructor call order). Hypotheses: --edge Lib:Class adds class Class to library Lib's
-[LibraryClasses] (appended); --ctor/--noctor force whether Lib has a constructor. Lib is the
+[LibraryClasses] (appended), --drop Lib:Class removes one; --ctor/--noctor force whether Lib has a constructor. Lib is the
 instance BASE_NAME.
 """
 import os
@@ -44,7 +44,7 @@ def main():
     if len(args) < 2:
         sys.exit(__doc__)
     edk2, mdir = args[0], args[1]
-    extra, force = {}, {}
+    extra, force, drop = {}, {}, {}
     k = 2
     while k < len(args):
         if args[k] == '--discovery':
@@ -53,6 +53,9 @@ def main():
         if args[k] == "--edge":
             lib, cls = args[k + 1].split(":")
             extra.setdefault(lib, []).append(cls)
+        elif args[k] == "--drop":
+            lib, cls = args[k + 1].split(":")
+            drop.setdefault(lib, []).append(cls)
         elif args[k] in ("--ctor", "--noctor"):
             force[args[k + 1]] = args[k] == "--ctor"
         k += 2
@@ -73,7 +76,7 @@ def main():
         defines, classes = parse_inf(inf)
         name = defines["BASE_NAME"][0]
         lc = defines.get("LIBRARY_CLASS", [""])[0].split("|")[0].strip()
-        info[name] = {"classes": classes + extra.get(name, []),
+        info[name] = {"classes": [c for c in classes if c not in drop.get(name, [])] + extra.get(name, []),
                       "ctor": force.get(name, "CONSTRUCTOR" in defines)}
         inst.setdefault(lc, name)
     _, mclasses = parse_inf(module_inf)

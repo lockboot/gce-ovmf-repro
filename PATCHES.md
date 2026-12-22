@@ -57,7 +57,7 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 | U5 | backport (adapted) | applied | `9ccf8751a7` `push strict dword` -> `qword` for NASM 3, applied to `Xcode5ExceptionHandlerAsm.nasm` | upstream 2025-11-03, Gerd Hoffmann | `c6b82c342c` |
 | U6 | backport | applied | `9389b9a208` `TD_RETURN_DATA`: `NumVcpus` before `MaxVcpus` (spec order) | upstream 2024-06-26, Xiaoyao Li | `f8724fa6b9` |
 | G4 | gce | applied | `TdCall.nasm`: second TDCALL entry point with a fifth input in R9 | reconstructed | `dfd0c11439` |
-| B7 | build (DSC/DEC/INF) | verified | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19`, `be490a8970` |
+| B7 | build (DSC/DEC/INF) | verified | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19`, `be490a8970`, `591b705b0d` |
 | U11 | backport | observed (PCDs only so far) | Upstream SVSM series (`AmdSvsmLib`) and SVSM vTPM `e868ece3c7`: `AmdSvsmLib.c` and `SVSM` strings in SecMain, PlatformPei, AmdSevDxe and all Tcg2 modules | target strings, PCD slots 14/15 | - |
 | U12 | backport (adapted) | verified | CLANGDWARF HII resource sections: `11f62f4cc0`, `ecbc394365`, `c6f47e678f` (OBJCOPY_PATH, RC_PATH=llvm-objcopy, no CLANGGCC rule family); IA32/X64 only | upstream 2023-05-09, Rebecca Cran; LogoDxe `.rsrc` | `2e9a8194ae` |
 | G8 | gce | observed | `VirtioLib` `VirtioRingInit`: used-ring start computed as `ptr + ((Base - ptr) & 0xFFF)` instead of upstream `Base + ALIGN_VALUE(ptr - Base, 4K)`; makes the function ~10 bytes longer in every virtio driver | target code (VirtioRngDxe: only differing function) | - |
@@ -268,6 +268,10 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   | DXE 48 | U32, 0 | same constructor: fw_cfg `goog/early-pci`; read by PciBusDxe | `PcdGoogEarlyPci` (MdeModulePkg), QemuFwCfgDxeLib.inf, PciBusDxe.inf |
   | DXE 55, 56 | BOOL, TRUE | SmbiosPlatformDxe clears both, then sets them while installing tables; SmbiosDxe branches on them | `PcdSmbiosGoogFlag1`/`2` (MdeModulePkg), SmbiosPlatformDxe.inf |
   | DXE 70 | BOOL, FALSE | VirtioNetDxe reads and writes it (G5) | `PcdNetworkSupport` (OvmfPkg), VirtioNet.inf |
+
+  FixedAtBuild (rev 3): `PcdOvmfPvUefiSharedMemSize` = 0x20000 (UINT64; name from PvUefiLib's ASSERT
+  `sizeof (PVUEFI_REQUEST_V1) <= _gPcd_FixedAtBuild_PcdOvmfPvUefiSharedMemSize`) and, adjacent to it in
+  every PvUefiLib user, `PcdOvmfPvUefiSharedMemBase` = 0x1600000 (name ours), in OvmfPkg.dec for G21.
 
   The constructor writes 41/42/48 once in every module that links `QemuFwCfgDxeLib` (BdsDxe, Ip4Dxe,
   PciHostBridgeDxe, QemuFwCfgAcpiPlatform, QemuKernelLoaderFsDxe, QemuRamfbDxe, SmbiosDxe,
@@ -482,6 +486,21 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   `tools/reconstruct-module.md`, per-function diff `tools/fndiff.sh`, decode `tools/gsetup-recon.md`.
 - GSetup removed from `tools/extract-blobs.py`; tracked in `baseline-blobs.txt` until IDENTICAL.
 
+### U11 - SVSM series (observed; backport planned)
+- Evidence: `AmdSvsmLib.c`, `SnpPageStateChangeInternal.c` in SecMain, PlatformPei, AmdSevDxe,
+  IoMmuDxe, FvbServicesRuntimeDxe, SecurityStubDxe, TpmMmioSevDecryptPei; PlatformPei asserts
+  `ApicIds != NULL` (upstream `4bd3b5ab13`, APIC IDs from the hypervisor); Tcg2* print
+  "Found SVSM vTPM" / "Unable to allocate SVSM vTPM buffer" (`e868ece3c7`); PCD slots 14/15 (B7).
+- Upstream: Tom Lendacky's series of 2024-03-08 (24 commits, `c212fec9cf`..`0afb874349`, in
+  edk2-stable202405; `5a67a2efa7` already carried as U9), the vTPM series of 2024-06/12
+  (`70f806ec23`, `fa74200c92`, `458198aa49`, `40b4e190d3`, `87d4cdd09e`, `e868ece3c7`, `06b2f9dc43`),
+  possibly `c2d8e92367` (2025-03).
+- Selective, not a sync: `tools/fileversion.py` puts PlatformPei `MemDetect.c` at the 202302 layout
+  (not the 2024 memory rewrites) while `AmdSev.c` only matches post-SVSM revisions (17/24 ASSERT
+  expressions; lines GCE-shifted). A straight cherry-pick stops at `5bdb091133` (MpInitLib: 37
+  upstream commits in between). Plan: per file, find the revision with `tools/fileversion.py`, take
+  the minimal prerequisites, adapt.
+
 ### U12 - CLANGDWARF HII resource sections
 - Symptom: target LogoDxe has a 12 KB `.rsrc` (the logo HII package); ours had none. In
   edk2-stable202302 CLANGDWARF uses build-rule family CLANGGCC, for which `[Hii-Binary-Package.UEFI_HII]`
@@ -585,8 +604,10 @@ modules), i.e. a different library set or order. In ConPlatformDxe the target li
 `BaseIoLibIntrinsicSev` first, `UefiMemoryAllocationLib` right after `BaseMemoryLibRepStr`, and
 `DxeHobLib` before `UefiHiiServicesLib`; ours differs (`tools/funcorder.py --libs`). Single-edge
 hypotheses (`tools/liborder.py`) reach 15/16 of the target order, the best all adding a consumer of
-`DxeServicesLib`; the library INFs involved match upstream, so the cause is still open (a GCE library
-with extra dependencies, a NULL library, or a DSC override). Next most frequent misses:
+`DxeServicesLib`; the library INFs involved match upstream. Single dependency removals and pairs of
+constructor flips do not improve on 13/17 either: the target order is not reachable from ours by small
+changes under BaseTools' algorithm (`liborder.py` reproduces ours exactly). Open: possibly how GCE's
+build drives the link (archive extraction order), or a larger library-set change. Parked. Next most frequent misses:
 `ConfidentialComputingGuestHas`, `MemEncryptTdxIsEnabled`, `MemEncryptSev*`, SNP page-state and
 `CcExitLib` handlers (the U11 SVSM series), and `QemuFwCfgInitialize`/`InternalQemuFwCfgDmaBytes`
 (GCE `QemuFwCfgDxeLib`, see B7).
@@ -642,5 +663,8 @@ Full-platform build (`make build`, toolchain and switches as pinned; `GCE_BLOBS=
 - `tools/liborder.py`: BaseTools' library ordering (`GetModuleLibInstances`) re-run offline from a
   module's build dir, reproducing our order exactly (including BaseTools' remove-while-iterating
   quirk); `--edge Lib:Class`, `--ctor/--noctor Lib` test library-set hypotheses without a build.
+- `tools/fileversion.py`: which upstream revision of a source file the target was built from, by
+  its ASSERT (line, expression) sites; exact-line score plus a shift-tolerant score for patched files.
+  (`tools/assertlines.py` now handles XIP PEI/SEC images, whose listings carry ImageBase.)
 - `make baseline`: exact-hash baseline (see above), via `tools/baseline-build.py`,
   `tools/baseline-override.py` and `tools/hashcheck.py`.
