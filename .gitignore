@@ -1,0 +1,10 @@
+# Google's binaries: fetched or extracted at build time, never committed.
+/images/
+/modules/
+# Build outputs and downloaded toolchains.
+/out/
+/toolchains/
+# Local working copies (BoringSSL clone used for the version-window search; agent worktrees).
+/boringssl/
+/work/
+__pycache__/

@@ -1,0 +1,111 @@
+# Google GCE virtual UEFI firmware: analysis artifacts
+
+Other notes:
+
+ * https://ethresear.ch/t/physical-integrity-attestation-and-the-state-of-permissionless-tees/24964/4
+
+## Goal
+
+Reproduce GCE's TDX firmware (the OVMF image measured into MRTD for GCP TDX instances) entirely
+from readable source, as public-goods work. The measurement proves which binary ran, but Google
+ships only binaries of a modified edk2 (patched modules, a private `GooglePkg`, host-delegated Secure
+Boot and variables, BoringSSL crypto), so trusting GCP TDX currently means trusting an opaque
+root of trust. AWS EC2's OVMF, by contrast, is reproducible from source (Nix). Success = every module
+rebuilt from source that is published and readable, byte-identical to the image Google endorses.
+Binaries extracted from the published image are an acceptable interim stand-in for parts not yet
+reconstructed (so the full image can be assembled and checked), but each one is a gap to close, not
+an end state. Progress and evidence: `PATCHES.md`.
+
+## Progress
+
+As of 2026-12-22, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`). Details and
+evidence for every row: `PATCHES.md`.
+
+| Area | Status |
+|---|---|
+| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 87 not-yet-matching modules gives the target's SHA-256 |
+| Base | edk2-stable202302 (`f80f052277`), 26 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
+| Toolchain | Identified and pinned: LLVM trunk 2026 (Chromium snapshot), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
+| Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
+| Modules, PE level (`make compare`) | 29 of 112 byte-identical; about 12 more within a few bytes (dynamic PCD tokens, B7) |
+| Modules, FFS level (`tools/ffscompare.py`) | 36 of 124 identical (includes the binary stand-ins below) |
+| ResetVector / SEC metadata | Byte-identical (U9, U10) |
+| Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |
+| GSetup (GooglePkg) | From source, finishing: 109 of 131 functions exact, remaining differences are ordering (G20) |
+| PvUefiLib (host calls, linked into 11 modules) | Outlined from the binary (`PVUEFI.md`); reconstruction not started |
+| PvUefiPei, PvUefiRuntimeDxe (GooglePkg) | Binary stand-ins from the image (F4) |
+| TrEEAcpi (Google TPM2 ACPI driver) | Binary stand-in (F4, G6) |
+| Csm16 (SeaBIOS 1.8.2-google) | Binary stand-in; source requested from Google (below) |
+| Dynamic PCD set, library set | Observed (B7, B13), not yet applied: the bulk of the remaining near-misses |
+
+Google's firmware binaries (`images/`) and the modules extracted from them (`modules/`) are kept
+locally and gitignored; they are never committed (see Provenance for where they come from and
+`SHA256SUMS` for their hashes). The edk2 tree is the submodule `edk2` (github.com/lockboot/edk2,
+branch `goog-repro`). The write-up, threat model and findings live in `NOTES-GOOG-EDK2.md` (this directory). The reproduction plan is in `REPRODUCE.md`; every patch applied to the edk2 tree (`./edk2`, branch `goog-repro`), with origin and evidence, is in `PATCHES.md`. The host-call library `PvUefiLib` (GooglePkg, no source) is outlined from the binary in `PVUEFI.md`. Build with the `Makefile` (`make image`, `make build`, `make compare`, `make asmdiff`). `make baseline` assembles an image with the target's exact SHA-256 from our build plus the target's sections for the modules not yet reproduced; the list of those modules (`out/<toolchain>/baseline-blobs.txt`) is the progress metric (see `PATCHES.md`, "Exact-hash baseline").
+
+Point a disassembler (Binary Ninja, Ghidra, IDA) at the files in `modules/`: they are plain PE32
+(TE/PE) EFI images and open directly. The whole-image `.fd` files have their DXE drivers inside
+LZMA-compressed firmware volumes, so a disassembler opened on the raw `.fd` sees only the uncompressed
+SEC/PEI outer volume; use the extracted modules for the DXE code.
+
+## Open request: SeaBIOS source for the CSM blob (follow-up)
+
+Every GCE OVMF image embeds a SeaBIOS binary as the legacy-BIOS CSM (`OvmfPkg/Csm/Csm16/Csm16.bin`,
+FFS `1547B4F3-3E8A-4FEF-81C8-328ED647AB1A`, 128 KiB), and it is inside the measured firmware: on TDX
+it is part of what MRTD covers. SeaBIOS is LGPLv3, so distributing the binary obliges Google to make
+the corresponding source available. As far as we can find, it is not published, and without it this
+part of the image cannot be reproduced from source.
+
+Evidence:
+- The blob identifies itself as `SeaBIOS (version 1.8.2-google)`: a Google build of SeaBIOS 1.8.2
+  (2015), modified (strings such as `Sending Seabios boot VM event.`, `Use SMBios Tables from Seabios`,
+  `Acpi comparison. Using Seabios tables` look GCE-specific; to confirm against upstream 1.8.2).
+- The version string does not identify the source: the TDX image (`624ac419...`) and the SNP image
+  (`3cf4e1fe...`) both say `1.8.2-google` but carry different binaries (~65 KB of 128 KB differ).
+  - TDX image: sha256 `624f4e8686b611ac8e87e0183544d368e0ddf8f79ea8eb61f1d72e25ea5ee8ec`
+  - SNP image: sha256 `dbe93dad9d6c916c6870de2054561611d2fffb1882c1441f35147c896f6a6b77`
+- Published images: 47 `.fd` in `gs://gce_tcb_integrity/ovmf_x64_csm/` (2024-05-06 .. 2026-12-10),
+  all `ovmf_x64_csm`, i.e. all with the CSM.
+
+What to ask for: the exact SeaBIOS source (tree or patches on 1.8.2), build configuration (`.config`)
+and toolchain for each Csm16 shipped, keyed to the images above, so the blob can be rebuilt and
+compared. Also worth asking why a CSM (legacy BIOS boot) ships at all in images used for
+Confidential VMs, which boot UEFI only; dropping it would remove the blob from the trust base.
+
+Extraction for reference: `python3 -I tools/extract-blobs.py <image.fd> <dir>` writes
+`<dir>/OvmfPkg/Csm/Csm16/Csm16.bin`.
+
+## Provenance
+
+Downloaded from Google's public transparency bucket `gs://gce_tcb_integrity/ovmf_x64_csm/`
+(https, no auth). The name is the SHA-384 the firmware is endorsed under.
+
+| File | Booted under | Bucket object |
+|---|---|---|
+| `images/gce-ovmf-snp-3cf4e1fe.fd` | n2d SEV-SNP (our 2026-11 capture) | `3cf4e1fe...b34b3b3.fd` |
+| `images/gce-ovmf-tdx-624ac419.fd` | c3 (Shielded and TDX; our c3 captures) | `624ac419...4b280fb1.fd` |
+| `images/svsm/*.igvm` | SNP + SVSM (ephemeral vTPM) | `ovmf_x64_csm/svsm/<meas>.igvm` |
+
+The two `.fd` are different releases but structurally identical: same 117 modules, each carrying both the
+SNP (`AmdSevDxe`, `Tcg2Dxe`) and TDX (`TdxDxe`, `TdTcg2Dxe`) drivers.
+
+## Audit targets (extracted to `modules/{snp,tdx}/`)
+
+The firmware -> stage0 measurement link rests on these; the rest are context.
+
+- `DxeCore` - owns LoadImage/dispatch; must route every load through the measure hook
+- `SecurityStubDxe` - Security2 arch protocol: measure + (host-delegated) Secure Boot verdict
+- `Tcg2Dxe` / `TdTcg2Dxe` - compute the hash and extend PCR / RTMR
+- `PvUefiPei` / `PvUefiRuntimeDxe` - the host (hypervisor) call interface
+- `QemuKernelLoaderFsDxe` - fw_cfg (host) kernel/initrd load path
+- `BdsDxe`, `PlatformPei`, `PlatformDxe`, `AmdSevDxe`, `TdxDxe`, `Tcg2Pei`, `Tcg2PlatformDxe`, `UiApp` - context
+
+## Integrity
+
+`SHA256SUMS` covers every file here. The `.fd` hashes also appear in `NOTES-GOOG-EDK2.md`.
+
+## Tooling
+
+- `tools/fvscan.py` - list modules / build paths in a `.fd`, or diff two images
+- `tools/extract-modules.py <image.fd> <outdir> <Module>...` - extract named modules as PE32
+- `tools/hlil.py <module.txt> funcs|at|body|callers|calls` - navigate a Binary Ninja HLIL text export

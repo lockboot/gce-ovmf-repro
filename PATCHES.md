@@ -1,0 +1,587 @@
+# Patch ledger: reconstructing GCE's OVMF fork
+
+Every change applied on top of upstream edk2 to reproduce the GCE firmware, with its origin and the
+binary evidence for it. One entry per logical change. Keep this in step with the `goog-repro` branch
+in `./edk2`; when an entry changes status, update it here in the same step.
+
+**Target:** `images/gce-ovmf-tdx-624ac419.fd` (build hash `eeea154c3ea9f6621a3a6be172c940339747`).
+**Base:** `edk2-stable202302` = `f80f052277c88a67c55e107b550f504eeea947d3`.
+**Toolchain (pinned):** LLVM trunk, Chromium snapshot `clang-llvmorg-24-init-3796-g20e97c4b-1`
+(2026-08-11; any 23/24-init snapshot from 2026-01 to 2026-08 is equivalent so far); NASM 3.01 (3.00-3.02
+equivalent so far). See Toolchain findings.
+
+**Status: `EnglishDxe` is byte-identical to the target** (`make build SNAP=<above> MODULE=...EnglishDxe.inf`
+then `make compare`).
+
+Kinds:
+- **backport**: an upstream edk2 commit newer than the base, cherry-picked as is.
+- **revert**: an upstream commit at or before the base that the target does not contain.
+- **gce**: a Google-only change, reconstructed from the binary. Names (functions, PCDs) are ours
+  unless stated; the binary carries no symbols, so only behaviour and layout are evidence.
+- **build**: toolchain, flags, DSC/FDF configuration, or non-source inputs.
+
+Branch conventions (`goog-repro` in `./edk2`, on top of `edk2-stable202302`): one commit per entry.
+Upstream backports are `git cherry-pick -x` (the message keeps the upstream hash); reconstructed and
+build changes are titled `GCE <ID>: ...` and point back here. When an entry is revised, amend or add a
+fixup commit for that entry and update its Commit column. Commit hashes below are local until the
+branch is pushed to the fork; rebasing changes them, so re-check the column after any rebase.
+`OvmfPkg/Csm/Csm16/Csm16.bin` (B3) stays untracked pending a decision on redistributing it.
+
+Status: **applied** (in the tree), **verified** (the affected code is byte-identical in at least one
+module), **observed** (seen in the target, not yet applied), **ruled-out** (tested, does not match).
+
+Evidence addresses are RVAs in the target `EnglishDxe` unless stated (the module used to pin the
+build, see `REPRODUCE.md`). Disassembly: `make asmdiff MOD=<Module>`.
+
+## Base selection
+
+Chosen by matching the image's ~5,000 debug/assert strings against each tag's source. Hits per tag:
+202208 2988, 202211 3006, **202302 3077**, 202305 3065, 202308 3058, 202311 3057, 202402 2941.
+Strings present at 202302 but reworded by 202305 (UsbBus `%r` messages) put the base at or just
+after 202302; CSM (removed upstream in 202402) is still present. Google's own statement
+(gce-tcb-verifier issue #38, 2024-08) is also "edk2-stable202302 + patches".
+
+## Entries
+
+| ID | Kind | Status | Change | Origin | Commit |
+|---|---|---|---|---|---|
+| B1 | build | verified | No LTO: drop `-flto` from `DEBUG_CLANGDWARF_X64_{CC,DLINK}_FLAGS` | inferred from binary | `7a5a3c7923` |
+| B2 | build | verified | `PcdDebugPropertyMask` 0x2F -> 0x4F | target PCD data | `efacddaaab` |
+| B3 | build | applied (untracked file) | `OvmfPkg/Csm/Csm16/Csm16.bin` extracted from target | target FFS | - |
+| G0 | gce | verified | `IoLibInternalTdx.c`: `IsTdxGuest()` back to cached `TdIsEnabled()` (pre-`7012cb73c4` body), CcProbeLib dependency kept | reconstructed; relates to upstream 2022-04-19, Min Xu | `f70c62e339` |
+| U1 | backport | verified | `07c49d5d40` TDVMCALL expose-regs mask 0xffec -> 0xffcc | upstream 2024-02-27, Ceping Sun | `684b2e8d9a` |
+| G1 | gce | verified | `PlatformDebugLibIoPort`: ASSERT report to host port 0x504, reset-on-assert bit 0x40 | reconstructed | `791430ce80`, `0fbf22e8ec` |
+| G2 | gce | verified | `TdVmcall.nasm`: second TDVMCALL entry point, mask 0xffffffcc | reconstructed | `b1e7dd6f52` |
+| G3 | gce | verified (line filler) | `SafeString.c`: +7 lines above `StrnLenS`, content unknown | reconstructed | `782eae3c1d` |
+| U4 | backport | verified | `a257988f59` CLANGDWARF `-Wl,-z,notext` | upstream 2023-04-03, Ard Biesheuvel | `713fe11ac3` |
+| U5 | backport (adapted) | applied | `9ccf8751a7` `push strict dword` -> `qword` for NASM 3, applied to `Xcode5ExceptionHandlerAsm.nasm` | upstream 2025-11-03, Gerd Hoffmann | `c6b82c342c` |
+| U6 | backport | applied | `9389b9a208` `TD_RETURN_DATA`: `NumVcpus` before `MaxVcpus` (spec order) | upstream 2024-06-26, Xiaoyao Li | `f8724fa6b9` |
+| G4 | gce | applied | `TdCall.nasm`: second TDCALL entry point with a fifth input in R9 | reconstructed | `dfd0c11439` |
+| B7 | build | observed | DSC: dynamic PCD set differs (token numbers shifted, e.g. +7 at `PcdOvmfHostBridgePciDevId`) | target code | - |
+| F1 | build (FDF/DSC) | verified (layout) | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
+| F2 | scaffolding | applied | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
+| F3 | build (DSC) | verified | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
+| F4 | interim blobs | verified (FFS) | Binary INFs + FDF `.BINARY` rules for PvUefiPei, PvUefiRuntimeDxe, TrEEAcpi (GSetup until G20); files (and Csm16.bin) extracted from the image at build time, gitignored | `tools/extract-blobs.py` | `428255d1b9` |
+| B9 | build (BaseTools) | verified | Module's own `.lib` linked after its libraries in full-platform builds (the `-m` order) | target function order | `242dc94485` |
+| U9 | backport (adapted) | verified | `5a67a2efa7` SVSM Calling Area page (MEMFD 0x00F000, `SVSM_CAA` SEV metadata section) | upstream 2024-03-08, Tom Lendacky | `624998ec2a` |
+| U10 | backport (adapted) | verified (layout) | `f0ed194236` MEMFD: APIC page table at 0x010000, SEC/PEI temp RAM 0x011000/0xF000 | upstream 2024-05-02, Michael Roth | `62ef9bee2e` |
+| G7 | gce | applied (code shape) | `SecMapApicBaseUnencrypted`: hand-rolled 2MB->4K split instead of upstream's `PageTableMap()` | reconstructed | `1a9d3ed5d7` |
+| B10 | build (CryptoPkg) | verified | `CrtLibSupport.h`: `extern "C"` for C++, no `wchar_t` typedef in C++, `assert()` = `ASSERT()` | target strings + link | `75dbf3a448` |
+| B11 | build (crypto) | verified | `BoringSslLib` (BoringSSL submodule, SHA subset + public SHA API + `mem.cc`, C++ `-O0`) and `BaseCryptLibBoringSsl` (upstream hash code over it) | per-function match | `365961777e`, `356379f872` |
+| B12 | build (DSC) | verified | Tcg2Pei/Tcg2Dxe without `HashInstanceLibSm3` | target strings, function set | `5c7ef94751` |
+| B13 | build (CryptoPkg/DSC) | observed | `BaseCryptLib` PKCS#7/X.509/Authenticode = upstream sources delegating to `PvUefiLib`; `DxeImageVerificationLib` linked into SecurityStubDxe (Secure Boot libraries on) | target HLIL + function match | - |
+| G20 | gce | reconstructed (WIP) | GSetup: from-source `GooglePkg/Application/GSetup` replacing the F4 binary stand-in; UEFI app enrolling PK/KEK/db/dbx + MokList/MokListX and Boot####/BootOrder from `EFI\Google\GSetup` | reconstructed from target (names ours); GSetup session | `550a08fca5` |
+| B8 | build (defines) | verified (layout) | `-D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE` (Makefile `DEFINES`) | target module set | n/a |
+| G5 | gce | observed | `VirtioNetDxe` entry-point override on fw_cfg `etc/networking` / `PcdNetworkSupport` (library has a UEFI_DRIVER depex) | target strings + depex | - |
+| G6 | gce | observed | `SecurityPkg/Tcg/TrEEAcpi`: Google TPM2 ACPI table driver (OEM ID `GOOGLE`), not in any upstream tag | target module | - |
+| U-z | backport | ruled-out | `aca75d3c08` CLANGDWARF common-page-size + `ClangBase.lds` COMMONPAGESIZE (all modules go 4K; target keeps 0x40 except runtime) | upstream 2024-12-06 | - |
+| U-w | backport | ruled-out | `b9cb18206a` virtio-net fw_cfg switch via upstream override lib (target uses Google's own, see G5) | upstream 2024-11-08 | - |
+| B6 | build | verified (see B11) | Crypto is **BoringSSL** (window `33d1049b1f`..`e88e506969`^, Feb-Apr 2025, `-O0`, C++) under upstream `BaseCryptLib` hash code; PKCS#7/X.509 via host (`PvUefiLib`) | target strings, assert lines, HLIL | - |
+| B5 | build | verified | Toolchain: LLVM 2026 trunk + NASM 3.x + iasl 20250807 (Dockerfile, `SNAP=`) | inferred from binary | n/a (build env) |
+| U2 | backport | observed | `6b256cef01` SP800-155 HOBs from fw_cfg | upstream 2024-06-04, Dionna Glaze | - |
+| U3 | backport | observed | `efaf8931bb` TdTcg2Dxe separator event in RTMRs | upstream 2024-08-06, Min M Xu | - |
+| B4 | build | superseded | FDF: `QemuVideoDxe` kept alongside CSM `BiosVideoDxe` (now part of F1) | module list | - |
+| U-x | backport | ruled-out | `68e37f4578` TdVmcall always outputs R11 | target keeps the `test rax` | - |
+| U-y | backport | ruled-out | `3c73532a8a`, `1d50544aa2` IoLib FIFO rework | no effect on the SEV IoLib variant | - |
+| R-x | revert | ruled-out | full revert of `7012cb73c4` | target still links `DxeCcProbeLib` (see G0) | - |
+
+### B1 - no LTO
+- Evidence: with upstream `-Oz -flto` the module loses every `ASSERT_EFI_ERROR` in `AutoGen.c` and
+  `DriverEntryPoint.c` (whole-program LTO proves the status constant), and is 9,536 bytes against
+  the target's 14,656. Without `-flto` every string matches except the ones explained by R1/G1.
+  The `pushq imm; popq reg` idiom in the target confirms `-Oz` is still used.
+- Files: `BaseTools/Conf/tools_def.template` (delete `Conf/tools_def.txt` after changing it; edksetup
+  only copies the template when the file is missing).
+- Not upstream: every later upstream tag (to 202611) keeps `-flto`, so this is Google's own change.
+- Verified: EnglishDxe byte-identical with it (plus U4).
+
+### B2 - PcdDebugPropertyMask 0x4F
+- Evidence: FixedAtBuild PCD block at RVA 0x3250 in the target: `8000004F` (PrintErrorLevel),
+  `0402` (DebugIoPort), `0504` (G1 port), `4F` (PropertyMask), `FFFFFFFF` (FixedDebugPrintErrorLevel).
+  0x4F = assert + print + code + clear-memory + bit 0x40 (G1 reset); the deadloop bit 0x20 is clear.
+- Files: `OvmfPkg/OvmfPkgX64.dsc`.
+
+### B3 - Csm16.bin
+- The CSM16 blob is not in edk2. Extracted from the target's FFS `1547B4F3-3E8A-4FEF-81C8-328ED647AB1A`
+  RAW section (131072 bytes). Identifies as SeaBIOS `1.8.2-google`.
+- Not source: a reproducer must extract it the same way (or rebuild SeaBIOS 1.8.2-google, source TBD).
+
+### G0 - IsTdxGuest() via TdIsEnabled() (supersedes the first attempt, a full revert of 7012cb73c4)
+- Evidence: the target's `IsTdxGuest()` (RVA 0x1b39) is a cached bool around `TdIsEnabled()`
+  (CPUID leaf 0 "GenuineIntel", leaf 0x21 "IntelTDX    "; probe at RVA 0x4a2), i.e. the body that
+  upstream 7012cb73c4 replaced with `CcProbe()` (work-area read).
+- Not a full revert: the target still links `DxeCcProbeLib` (its constructor reads the work area at
+  `0x80B000`, RVA 0x2128, called from `ProcessLibraryConstructorList`), so the `CcProbeLib`
+  dependency in `BaseIoLibIntrinsicSev.inf` and the `#include` stay. Keeping it also accounts for
+  the +18 lines in the module's `AutoGen.c` (ASSERT at 197).
+- Line evidence: ASSERT `(Port & 3) == 0` in `TdIoRead32` is at line 221 in the target, 209 upstream.
+  The restored body + variables give 219; the remaining 2 lines are a comment (content unknown).
+- Files: `MdePkg/Library/BaseIoLibIntrinsic/IoLibInternalTdx.c`.
+
+### U1 - backport 07c49d5d40 (TDVMCALL mask)
+- Evidence: target `TdVmCall` (RVA 0x3a0) loads `0xffcc` into RCX before TDCALL; 202302 has 0xffec.
+- The neighbouring upstream change 68e37f4578 is **not** present: the target still tests RAX before
+  storing R11 (RVA 0x3f6).
+
+### G1 - DebugAssert host report (port 0x504) and reset-on-assert
+- Evidence (target `DebugAssert` at RVA 0x1f6f, helper at RVA 0x2047):
+  1. Before formatting, call a helper with (FileName, LineNumber): if the port PCD is non-zero and
+     `IoRead32(port) != 0`, write via `IoWrite32`: `3`, `LineNumber`, then the last <=256 bytes of
+     FileName (length scanned up to 1024), then `0`.
+  2. After the normal 0x402 output: if the port is present, `IoWrite32(port, 6)`, `(1)`, `(2)`.
+  3. Property mask: 0x10 breakpoint, else 0x20 deadloop, else **0x40: `IoWrite8(0xCF9, 6)` (reset)**,
+     then deadloop.
+- Shape of the helper, each point from the target:
+  - **Not `EFIAPI`**: it takes its arguments in RDI/RSI (SysV, the default for the
+    `x86_64-pc-linux-gnu` target), not RCX/RDX.
+  - **Not `STATIC`**: as a static it is inlined into `DebugAssert`; the target keeps it out of line.
+  - **Defined after `DebugAssert`** (it follows it in the layout), with a prototype before `DebugPrint`.
+  - `Length`, `Start` and `Index` are `UINT32` (32-bit compare and `subl`/`cmovb` in the target).
+- Line evidence: ASSERT `Format != NULL` in `DebugPrintMarker` is at line 120 in the target, 93
+  upstream: 27 lines above it. The prototype is 7; the other 20 are a comment (content unknown).
+  The helper body's own line count does not matter (no ASSERT after it in this file is linked).
+- The new PCD sits right after `PcdDebugIoPort` in the PCD block, so it is listed right after it in
+  the INF `[Pcd]` section.
+- Semantics of port 0x504 and of the 3/6/1/2 opcodes are not known (a GCE host channel; QEMU's
+  pvpanic is at 0x505, not this). Worth a note in `NOTES-GOOG-EDK2.md` once confirmed.
+- Names: `PcdDebugAssertIoPort` (token 0x7f000001 in `OvmfPkg.dec`), `PlatformDebugLibReportAssert`.
+- Files: `OvmfPkg/Library/PlatformDebugLibIoPort/{DebugLib.c,*.inf}`, `OvmfPkg/OvmfPkg.dec`.
+- Status: verified (byte-identical in EnglishDxe). Helper details that the bytes forced:
+  - `UINT32` `Length`/`Start`/`Index` and a separate `CONST CHAR8 *Ptr = FileName + Start` walked
+    alongside the index (only this form keeps the 32-bit `cmpl $0x100` of the target).
+  - The terminating 0 is written only when the NUL is reached; after 256 bytes the loop returns
+    without it (target: the `Index == 256` exit jumps straight to the epilogue).
+  - Check first, then write: `if (*Ptr == 0) { IoWrite32 (Port, 0); break; } IoWrite32 (Port, *Ptr);`.
+  First commit `791430ce80`, revision `0fbf22e8ec`.
+
+### G2 - second TDVMCALL entry point
+- Evidence: target RVA 0x421 is a byte-for-byte copy of `TdVmCall` except the mask immediate
+  `0xffffffcc`. It is not called from `EnglishDxe`; it is kept because a nasm object's `.text` is one
+  section. No upstream tag contains this mask.
+- Name `TdVmCallGce` is ours. Callers (to name it properly) are in other modules: TODO.
+- Files: `MdePkg/Library/BaseLib/X64/TdVmcall.nasm`.
+
+### G3 - SafeString.c +7 lines
+- Evidence: every ASSERT in `SafeString.c` seen in `Shell` and `DxeCore` is +7 relative to 202302
+  (126->133, 234->241, ... 2881->2888), so 7 lines were inserted above line 106 (includes and the
+  `SAFE_STRING_CONSTRAINT_CHECK` macro). Upstream has no later change to this file that adds lines.
+- Applied as a 7-line comment after the `#include`. To do: compare the macro's output in a module
+  that uses it (format string and `__func__` vs `__FUNCTION__`) to find what the lines actually are.
+
+### U4 - backport a257988f59 (CLANGDWARF -Wl,-z,notext)
+- Evidence: without it the target's `.data` starts 0x40 later than ours (all of `.data` shifted, the
+  gap is the ELF `.dynamic` region, which GenFw leaves zero in the PE). `-z notext` adds `TEXTREL`
+  and `FLAGS` to `.dynamic` and makes the layout identical; EnglishDxe then matches byte for byte.
+  This is the upstream change in 202305+ (`DEFINE CLANGDWARF_IA32_X64_DLINK_FLAGS ... -Wl,-z,notext`).
+- Tested and not needed: `-z now`, `-z relro`, `--hash-style`, `--build-id` (no layout effect);
+  `-z pack-relative-relocs` changes the relocations (ruled out).
+- Note: experiments on link flags must edit `Conf/tools_def.txt` before the trailing CR (CRLF file);
+  appending after the CR is silently ignored.
+
+### B5 - toolchain
+- Clang: see Toolchain findings. Pinned as a Chromium prebuilt snapshot (`make fetch-clang SNAP=...`),
+  which is the same LLVM trunk codegen as Google's internal toolchain at that revision.
+- NASM 3.x: the target encodes `rep insw`/`rep outsw` (in `IoFifoSev.nasm`) as `66 f3 6d/6f`. NASM
+  2.13-2.16.03 emit `f3 66`; NASM 3.00, 3.01 and 3.02 emit `66 f3`. (YASM 1.3.0 also emits `66 f3`
+  but cannot assemble upstream edk2, e.g. `DisablePaging64.nasm`, so it is ruled out.) Built from the
+  checksum-verified release tarball in the Dockerfile.
+- iasl 20250807: compiled ACPI tables carry Creator ID `INTL`, Creator Revision `0x20250807` (seen in
+  RamDiskDxe's SSDT RAW section; only that field and the checksum differed with Ubuntu's 20200925).
+  Built from the checksum-verified ACPICA release tarball into `/opt/iasl/bin`, selected with
+  `IASL_PREFIX` (Makefile).
+
+### U5 - adapted backport 9ccf8751a7 (NASM 3 push fix)
+- Why: with NASM 3.x (B5) the 202302 tree fails to assemble `UefiCpuPkg/.../X64/Xcode5ExceptionHandlerAsm.nasm`
+  ("instruction not valid with 32-bit operand size" on `push strict dword`). Google builds with
+  NASM 3.x, so its tree must carry a fix; upstream's is this commit (on the renamed
+  `ExceptionHandlerAsm.nasm`). `push strict qword imm` assembles to the same `68 imm32` bytes.
+- Status: applied; to verify against a module that links the exception handler stubs (DxeCore, CpuDxe).
+
+### B6 - crypto is BoringSSL (corrected; first read was "no OpenSSL crypto")
+- First pass found no OpenSSL markers and concluded there was no in-guest crypto library. Wrong:
+  `SecMain`, `SecurityStubDxe`, `Tcg2Dxe`, `Tcg2Pei` contain BoringSSL: `sha256.cc.inc`, `sha512.cc.inc`,
+  `md32_common.h` and BoringSSL's assert expressions. PKCS#7 and X.509 are not in-guest:
+  `PvUefiPkcs7GetSigners`, `PvUefiX509GetTbsCert`, `PvUefiAuthenticodeVerify` from a `PvUefiLib`
+  (`PvUefiLib.c`) linked into the patched modules. Only hashing stays in the guest.
+- Structure (from the SecurityStubDxe HLIL): the edk2 side is upstream CryptoPkg's `BaseCryptLib`
+  hash code, e.g. `Sha256Final` (target `sub_411424`: NULL checks, then `SHA256_Final`), compiled with the
+  normal flags. Beneath it, BoringSSL's OpenSSL-compatible API (`SHA256_*` wrappers returning 1, e.g.
+  `sub_4076a0`) and the `BCM_*` FIPS-module functions (`BCM_sha256_final` = `sub_407af0`), compiled as
+  C++ (SysV calling convention, `.cc.inc` sources) and **unoptimized** (`-O0`: locals spilled to the
+  stack, frame-pointer loads, chained `jmp`s), presumably by `[BuildOptions]` in Google's library INF.
+- BoringSSL revision, from ASSERT lines (edk2 `DebugAssert` keeps `__FILE_NAME__`/`__LINE__`):
+  `sha256.cc.inc:83 md_len % 4 == 0`, `sha512.cc.inc:95 sha->md_len == 48` (=`BCM_SHA384_DIGEST_LENGTH`),
+  `sha512.cc.inc:203 md_len % 8 == 0`, `md32_common.h:131 n < block_size`. All four hold exactly for
+  BoringSSL from `33d1049b1f` (2025-02-03, "Switch the license to Apache 2.0") up to but excluding
+  `e88e506969` (2025-04-30, "Rewrite crypto_md32_* with templates"): 197 first-parent commits. To narrow
+  further once the library builds (function-level compare of the linked BoringSSL code).
+- Clone: `research/goog-edk2/boringssl` (github.com/google/boringssl).
+- Done: B10, B11, B12 (and F2 rev 2 makes `GCE_CRYPTO=TRUE` the default).
+  Affects `SecMain` (SHA-384 for early TDX measurement), `SecurityStubDxe` (Authenticode hashes),
+  `Tcg2Pei`/`Tcg2Dxe` (`HashInstanceLibSha1/256/384/512`), `TdTcg2Dxe` (SHA-384, RTMR extends).
+- (Upstream's OpenSSL 1.1.1 also fails to compile under CLANGDWARF on a Linux host with any clang
+  tested: `stdatomic.h` -> `stdint.h` clashes with OpenSSL's UEFI `int64_t` typedefs. Moot here.)
+
+### U6 - backport 9389b9a208 (TD_RETURN_DATA field order)
+- Evidence: `GetTdInfo` (TdxLib, linked into ~29 modules) in the target reads offset 0x3c of the
+  TDINFO return data into the first variable (`mTdMaxVCpuNum`) and 0x38 into the second, i.e. the
+  struct has `NumVcpus` first, as the TDX spec defines R8 (`[31:0]` NUM_VCPUS, `[63:32]` MAX_VCPUS)
+  and as upstream fixed it. A real bug fix in Google's tree.
+- Status: applied; Metronome's `GetTdInfo` matches exactly.
+
+### G4 - second TDCALL entry point (TdCall.nasm)
+- Evidence: in modules that link `TdCall` (e.g. Metronome, target RVA 0x478) a copy of `TdCall`
+  follows it with one change: a fifth input loaded into R9 from the first stack argument, and the
+  results pointer taken from the second. No upstream tag has it. Not called from Metronome (kept
+  because a nasm object's `.text` is one section); callers elsewhere will name it. Our name `TdCallGce`.
+- Status: applied; matches in Metronome.
+
+### B7 - dynamic PCD set (token numbers, extra PCDs, changed defaults)
+- Evidence: modules whose only difference is a dynamic PCD token number (Metronome: 0x1a vs 0x13 in
+  `InitializeConfigAccessMethod`). Decoded both PCD databases (`tools/pcddb.py`, names for ours from
+  the build's AutoGen.h) and aligned them (target PEI 38 tokens / DXE 35; ours 30 / 28). edk2 orders
+  tokens by token-space GUID name, then PCD name, so each extra token's name is bracketed
+  alphabetically by its neighbours; the image carries no PCD names.
+- Default values Google changed (direct DSC edits, to apply):
+  `PcdVideoHorizontalResolution`/`PcdVideoVerticalResolution` 1920x1080 (upstream 1280x800);
+  `PcdPciMmio64Size` default 0x20000000000 (upstream 0x800000000); TPM group: a U32 0x7 where upstream
+  has `PcdTpm2HashMask` 0x1f, plus three U8 = 1 (to resolve; the quick aligner drops STRING tokens).
+- Extra tokens (type, default, alphabetical slot):
+  - PEI, MdeModulePkg space: 2x U64 between `PcdAcpiS3Enable` and `PcdEmuVariableNvStoreReserved`.
+  - PEI, SecurityPkg space: U64 and U8=0xff after `PcdOptionRomImageVerificationPolicy`, before
+    `PcdTcg2HashAlgorithmBitmap`.
+  - PEI, OvmfPkg space: a BOOL near `PcdPciMmio64Base`/`Size`.
+  - DXE, MdeModulePkg: BOOL and BOOL=TRUE between `PcdConOutRow` and `PcdFlashNvStorageFtwSpareBase`;
+    U32 and BOOL between `PcdFlashNvStorageVariableBase64` and `PcdS3BootScriptTablePrivateDataPtr`;
+    BOOL=TRUE x2 between `PcdSmbiosDocRev` and `PcdSmbiosVersion`.
+  - DXE, OvmfPkg: BOOL between `PcdQemuSmbiosValidated` and `PcdVideoResolutionSource`.
+  - Upstream's `PcdTpm2AcpiTableRev` (HII) is not dynamic in GCE's DSC.
+  Names come from the consumers as they are reverse-engineered (e.g. `PcdNetworkSupport`, G5).
+
+### F1 - FD/FV layout (FDF and the DSC parts it needs)
+- Method: `tools/fdlayout.py` dumps every FV, FFS file (GUID, type, attributes, size, UI) and section
+  tree; the target dump is diffed against our build's. After F1 + B8 the file order, types,
+  alignment attributes and section structure match in every FV, except the four no-source modules
+  (behind `GCE_BLOBS`) and `VirtioNetDxe`'s depex (G5).
+- FD: `FD_SIZE_2MB` geometry (base 0xFFE00000), but no NV variable store: `FVMAIN_COMPACT` at offset 0
+  (upstream: `$(VARS_SIZE)`), the following 0x20000 erased, `SECFV` at `$(SECFV_OFFSET)` 0x1CC000.
+- FV names, APRIORI PEI (`PcdPeim`) and APRIORI DXE (DevicePath, Pcd, AmdSev, Tdx, FvbServices) are upstream.
+- PEIFV: `PvUefiPei` after the UP `CpuMpPei`, before the TPM PEIMs.
+- DXEFV: `PvUefiRuntimeDxe` where upstream has `SecureBootConfigDxe` (absent); `QemuVideoDxe` after the
+  CSM block (upstream builds it only without CSM; the DSC component guard is removed too);
+  no `VariableRuntimeDxe`; `GSetup` after `FaultTolerantWriteDxe`; TPM DXE set is `Tcg2Dxe`, `TrEEAcpi`,
+  `Tcg2PlatformDxe` (no `Tcg2ConfigDxe`).
+- Rules: `[Rule.Common.SEC]` has `Align=Auto` (target `SecMain` FFS is 128-byte aligned with a pad
+  section, which also sets the SECFV alignment attribute).
+- The GCE modules all carry `VERSION` "0.1" (upstream modules "1.0"/"4.0").
+
+### F2 - reproduction switches (scaffolding)
+- `GCE_BLOBS` (default FALSE): include `GooglePkg/*` and `TrEEAcpi` INFs. Plan (pending a decision):
+  binary INFs over files extracted at build time from the published image, so nothing of Google's
+  is redistributed.
+- `GCE_CRYPTO` (default FALSE): map `BaseCryptLib` (common, runtime, PEIM, and SecMain's `SecCryptLib`)
+  to `BaseCryptLibNull`, so every module builds and lands in the FD until the BoringSSL-backed
+  `BaseCryptLib` (B6) exists. The crypto-using modules (`SecMain`, `SecurityStubDxe`, `Tcg2*`,
+  `TdTcg2Dxe`) differ while it is FALSE.
+
+### F3 - runtime drivers at 4K
+- Evidence: target `DXE_RUNTIME_DRIVER` modules have `SectionAlignment`/`FileAlignment` 0x1000; every
+  other module 0x40. At 202302 CLANGDWARF's `-z max-page-size=0x40` clamps the DSC's
+  `-z common-page-size=0x1000`, so Google's runtime option must raise the max page size. With
+  `-z common-page-size=0x1000 -z max-page-size=0x1000`, `CapsuleRuntimeDxe` and
+  `MonotonicCounterRuntimeDxe` become identical and EnglishDxe stays identical. The exact flag text
+  cannot be recovered from the bytes.
+- Ruled out: upstream `aca75d3c08` (switches CLANGDWARF and `ClangBase.lds` to `COMMONPAGESIZE`) makes
+  every module 4K-aligned, unlike the target.
+
+### B8 - DSC feature defines
+- From the module set: CSM on, TPM2 on, TPM1 off (no `TcgPei`/`TcgDxe`/`Tcg12ConfigPei`),
+  `CC_MEASUREMENT_ENABLE` on (`TdTcg2Dxe`), iSCSI off (no `IScsiDxe`; OVMF's default is on), IPv6/TLS/HTTP
+  off (OVMF defaults), FD 2 MB. Secure Boot: `SecureBootConfigDxe` is absent but `SecurityStubDxe`
+  carries the (PvUefi-patched) `DxeImageVerificationLib`, so Google's `SECURE_BOOT_ENABLE` is
+  effectively on for libraries; left off for now (it pulls crypto), to settle with B6.
+
+### G5 - VirtioNetDxe networking switch
+- Evidence: target `VirtioNetDxe` has a DXE_DEPEX `(gEdkiiIoMmuProtocolGuid OR gIoMmuAbsentProtocolGuid)
+  AND <12 arch protocols>`, which edk2 only emits from library depexes such as
+  `UefiDriverEntryPointFwCfgOverrideLib`'s `[Depex.common.UEFI_DRIVER]` plus `QemuFwCfgDxeLib`. Its
+  string `[network] QemuFwCfgParseBool('etc/networking') failed, will return SUCCESS and continue without
+  overriding PcdNetworkSupport.` is in no upstream revision. So Google gives `VirtioNetDxe` its own
+  entry-point override keyed on fw_cfg `etc/networking`. Upstream's later `b9cb18206a` (same idea,
+  `opt/org.tianocore/VirtioNetSupport`) is not it.
+- To do: reconstruct the library from the target's `VirtioNetDxe`, then wire it in the DSC.
+
+### G6 - TrEEAcpi
+- `SecurityPkg/Tcg/TrEEAcpi/TrEEAcpi.inf` (debug path in the image), `VERSION` 1.0, OEM ID `GOOGLE`, a
+  trailing RAW `.aml` (TPM SSDT), message `No TPM2 DTPM instance required!` (as in upstream
+  `Tcg2Acpi`). No upstream revision has this path. No source; behind `GCE_BLOBS`.
+
+### F4 - interim binary stand-ins
+- Binary INFs (`GooglePkg/{PvUefiPei,PvUefiRuntimeDxe}` (GSetup until G20), `SecurityPkg/Tcg/TrEEAcpi`)
+  and FDF rules `PEIM.BINARY`, `DXE_DRIVER.BINARY` (with `RAW ASL |.aml`), `DXE_RUNTIME_DRIVER.BINARY`.
+  `make blobs` (run by `make build`) extracts their PE32/depex/aml sections and `Csm16.bin` from
+  `TARGET_FD`; the files are gitignored. GCE modules carry `VERSION` 0.1 (TrEEAcpi 1.0), reproduced
+  via `VERSION_STRING`.
+- Verified: the FFS GenFds builds for PvUefiRuntimeDxe, GSetup, TrEEAcpi and Csm16 are byte-identical
+  to the target's. PvUefiPei (PEIFV, XIP-rebased) differs by 15 bytes, presumably relocation
+  fixups from a different load address (the PEIFV contents before it differ); unverified.
+- Each stand-in is a gap in the from-source goal (README "Goal"); remove its line from
+  `extract-blobs.py` and replace the INF once its source is reconstructed.
+
+### B9 - link order of the module's own code
+- Evidence: in every GCE module the library code comes first and the module's own code last. That
+  is what edk2 gives for single-module builds (`build -m`): the module's `.lib` is last in
+  `static_library_files.lst`. Full-platform builds put it first (the AutoGen worker evaluates the
+  module's `SourceFileList`, which registers its static-library target, before `LibraryAutoGenList`).
+  Unchanged on upstream master. With the order reversed, a full build reproduces exactly the
+  per-module results (29 identical).
+- Patch: `AutoGenWorker.py` touches `Ma.LibraryAutoGenList` before `Ma.SourceFileList` for driver
+  modules. Whether Google patched BaseTools or runs per-module builds (e.g. one Blaze action per
+  module) cannot be told from the bytes; this is the minimal equivalent.
+- Ruled out: the same reordering in `build.py`'s `ModuleCodaFile` loop (no effect; the order is set in
+  the worker processes).
+
+### U9, U10 - ResetVector (SVSM CAA, APIC page table): ResetVector now byte-identical
+- The target ResetVector (RAW FFS `1BA0062E...` at the top of SECFV) was 16 bytes longer. Parsing its
+  metadata tables:
+  - SEV metadata (`ASEV`): 6 sections vs 5. Extra `SVSM_CAA` at 0x80F000 (4K); the following
+    `SNP_SEC_MEM` starts at 0x810000. That is upstream `5a67a2efa7` (SVSM Calling Area). Adapted: only
+    the SVSM CAA parts (MEMFD page, PCDs, metadata section, `SNP_SEC_MEM_BASE_DESC_3`); dropped the
+    kernel-hashes section and `PcdBootRestrictToFirmware` (other upstream commits; OvmfPkgX64 has no
+    launch-secret region, and the target has no kernel-hashes section) and the AmdSev FDF hunk.
+  - TDX metadata (`TDVF`): the first TempMem region is 0x811000/0xF000 (ours 0x810000/0x10000), i.e.
+    `PcdOvmfSecPeiTempRam` at MEMFD 0x011000 with a 4K page before it. That is upstream `f0ed194236`'s
+    OvmfPkgX64 MEMFD change (`PcdOvmfSecApicPageTable` at 0x010000). Adapted: AmdSev/Bhyve hunks dropped.
+- With both, the ResetVector and its FFS are byte-identical to the target.
+- `f0ed194236` also adds `SecMapApicBaseUnencrypted()` to SecMain using `CpuPageTableLib`; GCE's code is
+  different (G7). Upstream's DSC prerequisites for that (`c6e655743f`, `55bee4a9de`, the
+  `CpuPageTableLib` mapping) are therefore not needed and were not kept.
+- Both are SEV-SNP changes (Google's single image serves SNP and TDX); both are in the measured
+  boot path of a TD: the TDVF metadata defines the memory the TDX module accepts/measures at launch.
+
+### G7 - SecMapApicBaseUnencrypted
+- Evidence: target SecMain (RVA `fffdbaad` in the HLIL export) calls `SevEsIsEnabled`, then
+  `GetLocalApicBaseAddress`, reads the work area's `EncryptionMask` (0x80B014), walks CR3
+  (PML4 -> PDPT -> PD by the APIC address), fills 512 entries at 0x810000 from the PDE (base, RW, P),
+  clears the encryption bit on the APIC page and writes `0x810003` into the PDE, then flushes the TLB.
+  No `PageTableMap()` call; no `CpuPageTableLib`.
+- Reconstruction: same calls and order, same per-iteration reloads of the PDE and of
+  `EncryptionMask` (the target re-reads them through pointers inside the loop), bitfield RW/P stores.
+  Remaining codegen differences: the target applies `& ~0xFFF` to the inverted mask (ours to CR3,
+  clang reassociates), and keeps `&PageTable[Index]` in a register. Revisit when SecMain is
+  byte-comparable (needs the BoringSSL `BaseCryptLib`, B6).
+- `SecMain.inf` drops `CpuPageTableLib`.
+
+### B10 - CryptoPkg CRT shims usable from C++
+- `CrtLibSupport.h` wrapped in `extern "C"` for C++: without it BoringSSL's `memcpy`/`memset` (mapped
+  to edk2 `CopyMem`/`SetMem` by the shim) resolve to C++-mangled symbols and the link fails.
+- `typedef CHAR16 wchar_t;` guarded with `#ifndef __cplusplus` (`wchar_t` is a C++ keyword).
+- `#define assert(expression)` (empty) becomes `ASSERT(expression)`: BoringSSL asserts are in the image
+  as edk2 ASSERTs, and the double expansion explains `sha->md_len == 48` (the source says
+  `BCM_SHA384_DIGEST_LENGTH`). With the empty assert, `BCM_sha384_final` and the `md32_common.h:131`
+  assert differ; with ASSERT they match.
+- How GCE's shims look exactly is unknown; these are the minimal changes that reproduce the bytes.
+
+### B11 - BoringSslLib and BaseCryptLibBoringSsl
+- `CryptoPkg/Library/BoringSslLib`: submodule `boringssl` (github.com/google/boringssl) pinned at
+  `7df46880ad` (2025-04-30). Building both window ends (`33d1049b1f` and `7df46880ad`) gives identical
+  crypto functions, so these modules cannot narrow the revision further and any revision in the
+  window reproduces them; release tag `0.20250415.0` (40 commits before the pin) is a natural
+  candidate for what Google vendored.
+- Sources: `BcmSha.cc` (our TU: `#include`s `fipsmodule/sha/sha1|sha256|sha512.cc.inc`; upstream `bcm.cc`
+  includes every fipsmodule source and needs C++ standard headers UEFI lacks; whether GCE compiled
+  `bcm.cc` whole is open: link order of the BCM functions may tell), `crypto/sha/sha1|256|512.cc`
+  (public API), `crypto/mem.cc` (`OPENSSL_cleanse`, used by one-shot `SHA384()`; the target's
+  `OPENSSL_cleanse` is exactly mem.cc at -O0 with `OPENSSL_NO_ASM`).
+- Flags: `-O0 -fno-exceptions -fno-rtti`, BoringSSL include dirs before CryptoPkg's (both have
+  `openssl/*.h`), `OPENSSL_SYS_UEFI BORINGSSL_NO_CXX OPENSSL_NO_ASM OPENSSL_NO_FILESYSTEM
+  OPENSSL_NO_POSIX_IO OPENSSL_NO_SOCK OPENSSL_NO_THREADS_CORRUPT_MEMORY_AND_LEAK_SECRETS_IF_THREADED
+  OPENSSL_SMALL`, forced include `BoringSslUefi.h`.
+- Shims (`BoringSslLib/Include`): `inttypes.h`; `stdarg.h` (SysV builtins: CrtLibSupport maps `va_*` to
+  edk2's MS-ABI `VA_*`, invalid in BoringSSL's SysV C++ functions; `vsnprintf` declared, never defined,
+  its users are garbage-collected); `errno.h` (`ENOMEM`).
+- **`BSSL_CHECK` compiled out** (`BoringSslUefi.h` redefines it empty): the target's `sha256_final_impl`
+  has no `md_len <= 32` check and no `abort()` exists in the image, although `BSSL_CHECK` is an
+  unconditional abort in every BoringSSL revision since 2023 (`b8e012e1f`). An empty `abort` macro does
+  not reproduce it (clang -O0 still emits the compare). So GCE's build drops BoringSSL's always-on
+  runtime checks; here the checked values are internal constants, but it is a deliberate deviation
+  from BoringSSL's hardening. GCE's mechanism is unknown.
+- `CryptoPkg/Library/BaseCryptLibBoringSsl`: upstream `Hash/CryptSha1.c`, `CryptSha256.c`, `CryptSha512.c`
+  plus `BaseCryptLibNull` for everything else (forwarding `InternalCryptLib.h`). Which non-hash
+  `BaseCryptLib` functions GCE's library has (vs PvUefi host calls) is open until SecurityStubDxe
+  (Secure Boot path, PvUefi patches) is reconstructed.
+- Layout (rev 2): in GCE's image the BoringSSL code is the public wrappers (`sha1/256/512.cc`, in that
+  order, after `mem.cc`) followed by the FIPS-module SHA code ordered SHA-256, SHA-512, SHA-1 (clang -O0
+  emits in definition order; upstream `bcm.cc` includes them alphabetically, so GCE did not compile
+  `bcm.cc` as is). `BcmSha.cc` includes `sha256`, `sha512`, `sha1` in that order and is listed last in
+  `BoringSslLib.inf` (edk2 archives a library's objects in INF `[Sources]` order, not sorted; an
+  earlier guess that the file name controls it was wrong). All 48 BoringSSL function offsets in
+  Tcg2Dxe then match the target relative to `SHA1_Init`.
+- Verified: all BoringSSL and BaseCryptLib/HashInstanceLib functions linked in SecMain (12),
+  Tcg2Pei (61), Tcg2Dxe (62) and TdTcg2Dxe (17) are byte-identical to the target.
+
+### B12 - no SM3 hash instance
+- The target's Tcg2Pei/Tcg2Dxe contain `HashInstanceLibSha1/256/384/512.c` but no
+  `HashInstanceLibSm3.c` and no `Sm3*` functions; upstream's OVMF DSC adds the SM3 instance.
+  Removed from `OvmfTpmComponentsPei.dsc.inc`/`OvmfTpmComponentsDxe.dsc.inc`; Tcg2Dxe's function set
+  then matches (374 functions).
+
+### B13 - BaseCryptLib public-key functions go to the host; Secure Boot libraries on
+- With `SECURE_BOOT_ENABLE=TRUE` our SecurityStubDxe links `DxeImageVerificationLib`, and 233 of 253
+  functions match the target exactly, including `HashPeImage`/`HashPeImageByType`. So GCE's
+  SecurityStubDxe links `DxeImageVerificationLib` (the target is 191 KB, ours without it 28 KB).
+- The non-matching crypto functions are `AuthenticodeVerify`, `Pkcs7GetSigners`, `Pkcs7FreeSigners`,
+  `X509GetTBSCert` (BaseCryptLibNull stubs in ours). In the target (HLIL) they keep upstream's
+  signatures and argument checks but delegate to the host:
+  - `AuthenticodeVerify` (`sub_41152b`): `gRT->GetTime`, then `PvUefiAuthenticodeVerify(..., &Time)`; on
+    failure `DEBUG "AuthenticodeVerify failed, Status = %r"`, returns FALSE.
+  - `Pkcs7GetSigners` (`sub_4116b2`): upstream checks (`P7Length <= INT_MAX`, non-NULL outputs), upstream
+    PKCS#7 wrapping (`sub_4115d3`, presumably `WrapPkcs7Data`), then `PvUefiPkcs7GetSigners`.
+  - `X509GetTBSCert` (`sub_411855`): upstream checks, then `PvUefiX509GetTbsCert`.
+  So GCE modified CryptoPkg's own Pk sources (not `DxeImageVerificationLib`) to call `PvUefiLib`.
+- Reconstruction is blocked on `PvUefiLib` (no source; GooglePkg). Once it exists: a
+  `BaseCryptLibBoringSsl` with these Pk files over `PvUefiLib` instead of the Null stubs.
+- `SECURE_BOOT_ENABLE`: a full build with it on changes no identical module or FFS. But it also adds
+  `-D SECURE_BOOT_FEATURE_ENABLED`, which makes PlatformPei call `PlatformInitEmuVariableNvStore`, whose
+  strings are absent from the target's PlatformPei. Either GCE builds without `SECURE_BOOT_ENABLE` and
+  adds `DxeImageVerificationLib` to SecurityStubDxe directly, or GCE's PlatformPei patch drops that call
+  (there is no NV store to copy). Open; decide with the PlatformPei/SecurityStubDxe reconstruction. Not
+  enabled yet.
+
+### G20 - GSetup from source
+- Evidence: UTF-16 strings + HLIL (Binary Ninja). Cert table 6x{EFI_GUID; CHAR16 *Name; UINT32 Attrs},
+  attrs 0x67 (KEK/db/dbx, append), 0x03 (MokList/MokListX), 0x27 (PK, set last). SignatureOwner GUID
+  d281fad2-8d88-47a4-9792-5baa47bb1b89; MOK owner 605dab50-e046-4300-abb6-3dd810dd8b23.
+- Behaviour: locate `EFI\Google\GSetup` on an ESP; enroll KEK/db/dbx/MokList/MokListX, then PK, from
+  per-type subdirectories (EFI_SIGNATURE_LIST + AUTH_2 wrapping); set up Boot####/BootOrder from the
+  `Boot` descriptor file; delete Boot0064; reboot. Exits SECURITY_VIOLATION if PK is already set.
+- Files: `GooglePkg/Application/GSetup/{GSetup.inf,GSetup.c}`; `OvmfPkgX64.dsc` [Components] and
+  `OvmfPkgX64.fdf`, both unconditional (no longer under `GCE_BLOBS`).
+- Status: WIP. 109/131 functions byte-exact (`make asmdiff MOD=GSetup`: target 7462 insns, built 7342);
+  all library code matches. Remaining: clang inlines the single-caller static helpers that the target
+  keeps out of line. `-fno-inline` in the INF's [BuildOptions] is a **temporary crutch** (not in
+  Google's INF: with it, clang emits call-graph order, UefiMain first, where the target has definition
+  order, UefiMain last). Decode and hypotheses: `work/gsetup/RECON.md`.
+- GSetup removed from `tools/extract-blobs.py`; tracked in `baseline-blobs.txt` until IDENTICAL.
+
+### U2, U3 - observed backports
+- U2 evidence: string `opt/org.tianocode/sp800155evt/%d` (only upstream from 6b256cef01).
+- U3 evidence: string `Separator Event not Measured to RTMR[1]. Error!` (only from efaf8931bb).
+- Apply when building the modules that contain them (PlatformPei / TdTcg2Dxe); check for conflicts.
+
+### B4 - FDF video drivers
+- Upstream 202302 `OvmfPkgX64.fdf` builds `QemuVideoDxe` only when CSM is off; the target has both
+  `QemuVideoDxe` and `BiosVideoDxe` with CSM on.
+
+## Toolchain findings
+
+- **Clang is an LLVM trunk build from 2026, not a release.** The TDX image was uploaded to the bucket
+  on 2026-08-31 (`timeCreated`); the GSetup date 2025-01-10 is a pinned label, not the build time.
+  Per-function test on EnglishDxe (`tools/clang-sweep.sh`, functions identical out of 72):
+
+  | Compiler | Exact | Notes |
+  |---|---|---|
+  | clang 13 / 14 / 15 / 16 | 46 / 50 / 53 / 57 | releases |
+  | clang 17 / 18 | 60 / 60 | branchy `a \|\| b` everywhere |
+  | 19-init-817, 19-init-2319 (2024-01/02) | 60 | before X86 jump-condition merging |
+  | 19-init-6054 .. 19-init-14561, clang 19/20 | 59-61 | merging on, older cost model |
+  | 20-init-17108 (2025-01-09) | 62 | |
+  | 21-init-10306 (2025-04) / 22-init-6153 (2025-09) | 62 / 63 | |
+  | **23-init-2308 .. 24-init-3796 (2026-01 .. 2026-08)** | **71 -> 72** | 71 with the first G1 draft; 72 after G1 rev 2 |
+
+  The functions that separated releases (`StrnLenS`, `IoRead32`, `DivU64x32Remainder`, ...) differ by
+  X86 branch-condition merging decisions; only 2026 trunk makes the same decisions as the target.
+  EnglishDxe cannot tell 2026-01 from 2026-08 apart; larger modules may.
+- Chromium snapshots: `https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/<name>.tar.xz`
+  (list via the GCS JSON API on bucket `chromium-browser-clang`). They contain clang, lld and llvm-ar
+  but not llvm-objdump (the Makefile uses the image's llvm-20 objdump for disassembly).
+- PE timestamp and checksum are zero in the target, so `SOURCE_DATE_EPOCH` does not reach the bytes.
+- `__FILE__` is mostly the basename (`__FILE_NAME__` under clang); only `SafeString.c` embeds the full
+  `/build/work/<hash>/...` path (from `SAFE_STRING_CONSTRAINT_CHECK`).
+
+## Image assembly: verified not to be a blocker
+
+Rebuilt the target's volumes from the target's own FFS files with our tools:
+- LZMA: decompressing FVMAIN_COMPACT's GUIDed section and recompressing with our `LzmaCompress -e`
+  gives the identical 1,484,595-byte stream.
+- GenFv (`tools/fvreassemble.py`, using the `.inf` GenFds wrote for our build): SECFV, PEIFV (with XIP
+  rebasing of the PEI modules), DXEFV (with `-F FALSE`, as GenFds passes for `FvForceRebase = FALSE`)
+  and FVMAIN_COMPACT are byte-identical. (The FFS State byte must be fed un-inverted; GenFv inverts it
+  for erase polarity 1.)
+- FD: FVMAIN_COMPACT at 0, 0xFF fill, SECFV at 0x1CC000 = the target image, byte for byte.
+So once every FFS file matches, the whole image matches: all remaining differences are module contents.
+
+## Exact-hash baseline (`make baseline`)
+
+`make baseline` produces an image with the **same SHA-256 as the target** (`d5023259...0effb`) out of
+our build plus the target's own sections for every module that does not match yet. The list of those
+modules is the progress metric and the regression gate: a change is good if the baseline stays
+IDENTICAL and the list gets shorter.
+
+How it works:
+1. `make build` (from source, `GCE_BLOBS=TRUE`) -> `$(OUT)/OVMF.fd`.
+2. `build ... fds` again via `tools/baseline-build.py`, which wraps BaseTools' `build` so that, right
+   before GenFds (after `build` has regenerated depex and PCD DB files), `tools/baseline-override.py`
+   runs: for every target FFS file that differs from `OVMF.fd` it writes the target's PE32, depex and
+   (PcdPeim/PcdDxe) PCD database into that module's `OUTPUT/` directory, found from the debug path
+   in the target's PE32. A VFR/UNI offset-table section, if present, goes to `<Name>.vfruni`, which
+   the wrapper makes GenFds use in place of offsets taken from our `.map`. `--no-genfds-multi-thread`
+   is needed: in makefile mode GenFds reuses the FFS files from the main build.
+3. `tools/hashcheck.py` compares SHA-256 and lists any differing FFS files.
+Outputs: `$(OUT)/OVMF-baseline.fd` and `$(OUT)/baseline-blobs.txt` (one line per overridden module:
+name, FFS GUID, build dir, which sections were taken). The overrides stay in `edk2/Build/`, so do not
+follow a baseline with a `CLEAN=0` build; the default `make build` starts clean. The override runs
+inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
+checkout, not a symlink out of the bind mount (matters for worktrees).
+
+Status (2026-12-22): **IDENTICAL; 87 modules from the target's sections** (86 at first; GSetup joined
+when G20 replaced its binary INF with source). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
+PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
+binary INFs and match by construction; they are the other half of the remaining work.
+Getting here needed no edk2 change beyond the ledger, only the iasl version (B5): the last difference
+was RamDiskDxe's SSDT Creator Revision.
+
+## Module status
+
+Full-platform build (`make build`, toolchain and switches as pinned; `GCE_BLOBS=TRUE`, `GCE_CRYPTO=TRUE`):
+- Crypto: every BoringSSL/BaseCryptLib function in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe identical (B11).
+  Per-function, the crypto modules are at SecMain 255/277, Tcg2Pei 279/307, Tcg2Dxe 342/374,
+  TdTcg2Dxe 181/194; the rest is TPM/TDX-side (PvUefi patches, PCD tokens, library set).
+- PE level (`make compare`): **29 byte-identical** of 111 built modules: AcpiTableDxe,
+  BootGraphicsResourceTableDxe, CapsuleRuntimeDxe, CpuIo2Dxe, Dhcp4Dxe, DiskIoDxe, DpcDxe, EbcDxe,
+  EhciDxe, EnglishDxe, Legacy8259, MnpDxe, MonotonicCounterRuntimeDxe, NullMemoryTestDxe, ScsiBus,
+  ScsiDisk, SetupBrowser, SioBusDxe, SnpDxe, TerminalDxe, Timer, Udp4Dxe, UsbBusDxe, UsbKbDxe,
+  UsbMassStorageDxe, VirtioPciDeviceDxe, VlanConfigDxe, WatchdogTimer, XhciDxe. 12 more within 7 bytes
+  (AtaAtapiPassThruDxe, BiosVideoDxe, EmuVariableFvbRuntimeDxe, FaultTolerantWriteDxe,
+  GraphicsConsoleDxe, IncompatiblePciDeviceSupportDxe, Metronome, PcRtc, PcdDxe, Ps2KeyboardDxe,
+  ResetSystemRuntimeDxe, S3SaveStateDxe), likely all B7 (confirmed for Metronome).
+- FFS level (`tools/ffscompare.py`, modules as placed in the FVs): **35 of 124 files identical**
+  (the PE-identical DXE modules except where the FV copy differs, both APRIORI files, and the
+  stand-ins PvUefiRuntimeDxe, GSetup, TrEEAcpi, Csm16). PEI/SEC modules are compared rebased, so they
+  also need the layout before them to be identical.
+- Layout (`tools/fdlayout.py`): every FV has the same files in the same order with the same types,
+  attributes and section structure. Remaining: `VirtioNetDxe` depex (G5).
+- ResetVector: byte-identical (U9, U10). FFS identical: 36 of 124.
+- Most frequent per-function misses: `ProcessLibraryConstructorList` (DSC library set),
+  `ConfidentialComputingGuestHas`, `MemEncryptTdxIsEnabled`, `QemuFwCfgInitialize`/`InternalQemuFwCfgDmaBytes`.
+
+## Tools
+
+- `make compare`: per-module byte comparison against the target `.fd`.
+- `make asmdiff MOD=X`: normalized disassembly diff (addresses stripped), `out/clangN/diff/X.diff`.
+- `tools/assertlines.py`: ASSERT (file, line, expression) per call site, target vs built. A
+  constant line shift localises a source insertion; this is how G0, G1 and G3 were found.
+- `tools/funcmatch.py` (`make fnmatch MOD=X`): per-function exact/similarity match using the built
+  linker map; separates compiler differences (unpatched functions) from source differences.
+- `tools/clang-sweep.sh MOD INF compiler...`: build one module with each compiler (distro major or
+  Chromium snapshot) and report per-function matches.
+- `make libobj LIB=... OBJ=... FUNC=...`: recompile one library after a full build and disassemble one
+  function (sub-second iteration on a source variant).
+- `tools/module-matrix.sh SNAP`: build every module of the target individually and compare.
+- `tools/fdlayout.py`: FV / FFS / section tree of an image (diff target vs built to reconstruct the FDF).
+- `tools/ffscompare.py`: whole-image metric, every FFS file's bytes matched by FV and GUID.
+- `tools/pcddb.py`: decode the PEI/DXE dynamic-PCD databases (named from a build's AutoGen.h).
+- `tools/extract-blobs.py` (`make blobs`): extract the no-source GCE modules and Csm16 from the image.
+- `make baseline`: exact-hash baseline (see above), via `tools/baseline-build.py`,
+  `tools/baseline-override.py` and `tools/hashcheck.py`.
