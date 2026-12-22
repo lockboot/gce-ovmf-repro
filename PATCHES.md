@@ -57,8 +57,10 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 | U5 | backport (adapted) | applied | `9ccf8751a7` `push strict dword` -> `qword` for NASM 3, applied to `Xcode5ExceptionHandlerAsm.nasm` | upstream 2025-11-03, Gerd Hoffmann | `c6b82c342c` |
 | U6 | backport | applied | `9389b9a208` `TD_RETURN_DATA`: `NumVcpus` before `MaxVcpus` (spec order) | upstream 2024-06-26, Xiaoyao Li | `f8724fa6b9` |
 | G4 | gce | applied | `TdCall.nasm`: second TDCALL entry point with a fifth input in R9 | reconstructed | `dfd0c11439` |
-| B7 | build (DSC/DEC/INF) | verified | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19` |
+| B7 | build (DSC/DEC/INF) | verified | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19`, `be490a8970` |
 | U11 | backport | observed (PCDs only so far) | Upstream SVSM series (`AmdSvsmLib`) and SVSM vTPM `e868ece3c7`: `AmdSvsmLib.c` and `SVSM` strings in SecMain, PlatformPei, AmdSevDxe and all Tcg2 modules | target strings, PCD slots 14/15 | - |
+| U12 | backport (adapted) | verified | CLANGDWARF HII resource sections: `11f62f4cc0`, `ecbc394365`, `c6f47e678f` (OBJCOPY_PATH, RC_PATH=llvm-objcopy, no CLANGGCC rule family); IA32/X64 only | upstream 2023-05-09, Rebecca Cran; LogoDxe `.rsrc` | `2e9a8194ae` |
+| G8 | gce | observed | `VirtioLib` `VirtioRingInit`: used-ring start computed as `ptr + ((Base - ptr) & 0xFFF)` instead of upstream `Base + ALIGN_VALUE(ptr - Base, 4K)`; makes the function ~10 bytes longer in every virtio driver | target code (VirtioRngDxe: only differing function) | - |
 | F1 | build (FDF/DSC) | verified (layout) | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -259,7 +261,7 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 
   | Slot | Type, default | Evidence in the target | Our name (DEC), listed in |
   |---|---|---|---|
-  | PEI 6, 7 | U64, 0 | DxeIpl reads them with `PcdGhcbBase`/`Size` and passes all four to the page-table builder | `PcdPvUefiSharedBufferBase`/`Size` (MdeModulePkg), DxeIpl.inf |
+  | PEI 6, 7 | U64, 0 | GCE PlatformPei sets 0x1600000 / 0x20000 (`AmdSev.c`, `IntelTdx.c`, `PcdSet64S`): PvUefiLib's fixed request region; DxeIpl reads them with `PcdGhcbBase`/`Size` and maps all four shared | `PcdPvUefiRequestBase`/`Size` (MdeModulePkg), PlatformPei.inf, DxeIpl.inf |
   | PEI 32 | BOOL, FALSE | written by PciHostBridgeDxe, read by QemuFwCfgAcpiPlatform; in the PEI database | `PcdPciMmio64GoogFlag` (OvmfPkg), PlatformPei.inf |
   | DXE 41 | BOOL, FALSE | GCE `QemuFwCfgDxe.c` constructor: fw_cfg `etc/csm-boot` (1 byte); read by BdsDxe, UiApp | `PcdCsmBoot` (MdeModulePkg), QemuFwCfgDxeLib.inf |
   | DXE 42 | BOOL, TRUE | same constructor: fw_cfg `etc/disable-csm` (logs "etc/disable-csm : %d") | `PcdCsmEnable` (MdeModulePkg), QemuFwCfgDxeLib.inf |
@@ -480,6 +482,20 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   `tools/reconstruct-module.md`, per-function diff `tools/fndiff.sh`, decode `tools/gsetup-recon.md`.
 - GSetup removed from `tools/extract-blobs.py`; tracked in `baseline-blobs.txt` until IDENTICAL.
 
+### U12 - CLANGDWARF HII resource sections
+- Symptom: target LogoDxe has a 12 KB `.rsrc` (the logo HII package); ours had none. In
+  edk2-stable202302 CLANGDWARF uses build-rule family CLANGGCC, for which `[Hii-Binary-Package.UEFI_HII]`
+  has no output file, and `RC_PATH` is `llvm-rc` with objcopy flags, so the HII step never runs.
+- Fix: the three upstream commits of 2023-05-09 (Rebecca Cran), adapted to the IA32/X64 definitions
+  this tree has. The Chromium clang snapshot ships `llvm-objcopy`. LogoDxe is byte-identical after it.
+
+### G8 - VirtioLib ring alignment (observed)
+- VirtioRngDxe is 109/110 functions exact; the odd one is `VirtioRingInit`, whose target code computes
+  the used-ring start as `pad = (Base - ptr) & 0xFFF; ptr += pad` with every avail pointer
+  re-derived from `Base`. Tried `ALIGN_POINTER`, `ptr += ((UINTN)Base - (UINTN)ptr) & 0xFFF`: closer,
+  still register-allocation differences. The extra ~10 bytes push `.text` over a 64-byte boundary, so
+  all virtio drivers (Blk, Scsi, Gpu, Net, Rng, Fs) differ in size until this matches.
+
 ### U2, U3 - observed backports
 - U2 evidence: string `opt/org.tianocode/sp800155evt/%d` (only upstream from 6b256cef01).
 - U3 evidence: string `Separator Event not Measured to RTMR[1]. Error!` (only from efaf8931bb).
@@ -554,13 +570,26 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-22): **IDENTICAL; 75 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-22): **IDENTICAL; 74 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
 Getting here needed no edk2 change beyond the ledger, only the iasl version (B5): the last difference
 was RamDiskDxe's SSDT Creator Revision.
+
+## Library set (in progress)
+
+Across all modules the most frequent non-exact function is `ProcessLibraryConstructorList` (32
+modules), i.e. a different library set or order. In ConPlatformDxe the target links
+`BaseIoLibIntrinsicSev` first, `UefiMemoryAllocationLib` right after `BaseMemoryLibRepStr`, and
+`DxeHobLib` before `UefiHiiServicesLib`; ours differs (`tools/funcorder.py --libs`). Single-edge
+hypotheses (`tools/liborder.py`) reach 15/16 of the target order, the best all adding a consumer of
+`DxeServicesLib`; the library INFs involved match upstream, so the cause is still open (a GCE library
+with extra dependencies, a NULL library, or a DSC override). Next most frequent misses:
+`ConfidentialComputingGuestHas`, `MemEncryptTdxIsEnabled`, `MemEncryptSev*`, SNP page-state and
+`CcExitLib` handlers (the U11 SVSM series), and `QemuFwCfgInitialize`/`InternalQemuFwCfgDmaBytes`
+(GCE `QemuFwCfgDxeLib`, see B7).
 
 ## Module status
 
@@ -608,5 +637,10 @@ Full-platform build (`make build`, toolchain and switches as pinned; `GCE_BLOBS=
 - `make fetch-target` / `make fetch-clang`: Google's image from its bucket and the pinned clang snapshot,
   checksum-verified (run automatically by `make build`).
 - `make image-ci`: build environment without the compiler-sweep toolchains (CI).
+- `tools/funcorder.py`: library link order of the target vs ours (each built function located in the
+  target by exact match; `--libs` prints the two library sequences side by side).
+- `tools/liborder.py`: BaseTools' library ordering (`GetModuleLibInstances`) re-run offline from a
+  module's build dir, reproducing our order exactly (including BaseTools' remove-while-iterating
+  quirk); `--edge Lib:Class`, `--ctor/--noctor Lib` test library-set hypotheses without a build.
 - `make baseline`: exact-hash baseline (see above), via `tools/baseline-build.py`,
   `tools/baseline-override.py` and `tools/hashcheck.py`.
