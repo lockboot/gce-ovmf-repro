@@ -31,11 +31,11 @@ DSC        ?= OvmfPkg/OvmfPkgX64.dsc
 # GCE feature set (PATCHES.md B8); GCE_BLOBS=TRUE includes the extracted binary stand-ins (F4).
 DEFINES    ?= -D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE -D GCE_BLOBS=TRUE
 MODULE     ?=
-# Pinned toolchain (PATCHES.md B5): LLVM trunk 2026-08-11, Chromium prebuilt.
-SNAP       ?= clang-llvmorg-24-init-3796-g20e97c4b-1
+# Pinned toolchain (PATCHES.md B5): LLVM trunk, Chromium prebuilt of 2026-07-17 (24-init-211..455 equivalent).
+SNAP       ?= clang-llvmorg-24-init-211-g4584a648-1
 CHROMIUM_CLANG := https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64
 # sha256 of the pinned snapshot's tarball; other snapshots (compiler sweeps) are fetched unchecked.
-CLANG_SHA256 := $(if $(filter clang-llvmorg-24-init-3796-g20e97c4b-1,$(SNAP)),6d49ea2de1c11912c8d170d852ceb771a7d7e5021a2b1ebd054f6617f24a114d)
+CLANG_SHA256 := $(if $(filter clang-llvmorg-24-init-211-g4584a648-1,$(SNAP)),031f009ad13375a1891ed4d19681c348491527e5832896fb9ec6d14f873f6121)
 
 # Google's public transparency bucket (https, no auth). Objects are named by the SHA-384 the image
 # is endorsed under; we name them by role and checksum them against SHA256SUMS.

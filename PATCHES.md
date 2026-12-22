@@ -6,8 +6,8 @@ in `./edk2`; when an entry changes status, update it here in the same step.
 
 **Target:** `images/gce-ovmf-tdx-624ac419.fd` (build hash `eeea154c3ea9f6621a3a6be172c940339747`).
 **Base:** `edk2-stable202302` = `f80f052277c88a67c55e107b550f504eeea947d3`.
-**Toolchain (pinned):** LLVM trunk, Chromium snapshot `clang-llvmorg-24-init-3796-g20e97c4b-1`
-(2026-08-11; any 23/24-init snapshot from 2026-01 to 2026-08 is equivalent so far); NASM 3.01 (3.00-3.02
+**Toolchain (pinned):** LLVM trunk, Chromium snapshot `clang-llvmorg-24-init-211-g4584a648-1`
+(2026-07-17; 24-init-455 equivalent, see Toolchain findings); NASM 3.01 (3.00-3.02
 equivalent so far). See Toolchain findings.
 
 **Status: `EnglishDxe` is byte-identical to the target** (`make build SNAP=<above> MODULE=...EnglishDxe.inf`
@@ -58,9 +58,10 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 | U6 | backport | applied | `9389b9a208` `TD_RETURN_DATA`: `NumVcpus` before `MaxVcpus` (spec order) | upstream 2024-06-26, Xiaoyao Li | `f8724fa6b9` |
 | G4 | gce | applied | `TdCall.nasm`: second TDCALL entry point with a fifth input in R9 | reconstructed | `dfd0c11439` |
 | B7 | build (DSC/DEC/INF) | verified | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19`, `be490a8970`, `591b705b0d` |
-| U11 | backport | observed (PCDs only so far) | Upstream SVSM series (`AmdSvsmLib`) and SVSM vTPM `e868ece3c7`: `AmdSvsmLib.c` and `SVSM` strings in SecMain, PlatformPei, AmdSevDxe and all Tcg2 modules | target strings, PCD slots 14/15 | - |
+| U11 | backport | parked (PCDs only) | Upstream SVSM series (`AmdSvsmLib`) and SVSM vTPM `e868ece3c7`: `AmdSvsmLib.c` and `SVSM` strings in SecMain, PlatformPei, AmdSevDxe and all Tcg2 modules | target strings, PCD slots 14/15 | - |
 | U12 | backport (adapted) | verified | CLANGDWARF HII resource sections: `11f62f4cc0`, `ecbc394365`, `c6f47e678f` (OBJCOPY_PATH, RC_PATH=llvm-objcopy, no CLANGGCC rule family); IA32/X64 only | upstream 2023-05-09, Rebecca Cran; LogoDxe `.rsrc` | `2e9a8194ae` |
 | G8 | gce | observed | `VirtioLib` `VirtioRingInit`: used-ring start computed as `ptr + ((Base - ptr) & 0xFFF)` instead of upstream `Base + ALIGN_VALUE(ptr - Base, 4K)`; makes the function ~10 bytes longer in every virtio driver | target code (VirtioRngDxe: only differing function) | - |
+| G9 | gce | verified | `OvmfPkg/SataControllerDxe` `IdeInitSetTiming`: program PIIX3/PIIX4 IDE timing registers (0x40/0x42 bit 15) instead of upstream's no-op | reconstructed from target | `900e19ac2f` |
 | F1 | build (FDF/DSC) | verified (layout) | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -272,6 +273,8 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   FixedAtBuild (rev 3): `PcdOvmfPvUefiSharedMemSize` = 0x20000 (UINT64; name from PvUefiLib's ASSERT
   `sizeof (PVUEFI_REQUEST_V1) <= _gPcd_FixedAtBuild_PcdOvmfPvUefiSharedMemSize`) and, adjacent to it in
   every PvUefiLib user, `PcdOvmfPvUefiSharedMemBase` = 0x1600000 (name ours), in OvmfPkg.dec for G21.
+  Consumers list them under `[Pcd]` and read them with `PcdGet64` (a load of the `_gPcd_FixedAtBuild_`
+  constant, as in the image), not `FixedPcdGet64` (which folds to an immediate).
 
   The constructor writes 41/42/48 once in every module that links `QemuFwCfgDxeLib` (BdsDxe, Ip4Dxe,
   PciHostBridgeDxe, QemuFwCfgAcpiPlatform, QemuKernelLoaderFsDxe, QemuRamfbDxe, SmbiosDxe,
@@ -486,7 +489,9 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   `tools/reconstruct-module.md`, per-function diff `tools/fndiff.sh`, decode `tools/gsetup-recon.md`.
 - GSetup removed from `tools/extract-blobs.py`; tracked in `baseline-blobs.txt` until IDENTICAL.
 
-### U11 - SVSM series (observed; backport planned)
+### U11 - SVSM series (observed; parked)
+- Parked 2026-12-22: cross-cutting and adapted by Google per function; work proceeds module by module.
+  Modules whose only differences are SVSM/SNP library functions wait for it.
 - Evidence: `AmdSvsmLib.c`, `SnpPageStateChangeInternal.c` in SecMain, PlatformPei, AmdSevDxe,
   IoMmuDxe, FvbServicesRuntimeDxe, SecurityStubDxe, TpmMmioSevDecryptPei; PlatformPei asserts
   `ApicIds != NULL` (upstream `4bd3b5ab13`, APIC IDs from the hypervisor); Tcg2* print
@@ -500,6 +505,25 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   expressions; lines GCE-shifted). A straight cherry-pick stops at `5bdb091133` (MpInitLib: 37
   upstream commits in between). Plan: per file, find the revision with `tools/fileversion.py`, take
   the minimal prerequisites, adapt.
+- Per-file revision (first pass, `tools/fileversion.py`, target ASSERT sites):
+
+  | File | Sites | Closest upstream revision | Confidence |
+  |---|---|---|---|
+  | OvmfPkg/PlatformPei/MemDetect.c | 23 | edk2-stable202302 (+GCE edits) | good |
+  | OvmfPkg/PlatformPei/AmdSev.c | 24 | post-SVSM (>= 2024-03-08, `4bd3b5ab13`); 17/24 expressions, lines GCE-shifted | good |
+  | BaseMemEncryptSevLib X64/SnpPageStateChangeInternal.c | 2 | 1 exact only from `20f24c0f67`/`3b0d834db2` (2025-07/08 SNP cache-line eviction) | weak |
+  | AmdSvsmLib.c, Pei/DxeSnpSystemRamValidate.c, PeiDxeVirtualMemory.c, CcExitVcHandler.c, MpInitLib X64/AmdSev.c | 1-2 each | undetermined | none |
+
+  ASSERT evidence is too thin for the libraries; next step is per-function comparison against
+  candidate revisions (build the library at a revision, `make fnmatch`).
+- Transplant test (`0afb874349` versions of BaseMemEncryptSevLib, AmdSvsmLib, Register/Amd headers
+  into a scratch branch): needs `IS_ALIGNED` from Base.h (`836042ffd8`, 2023-03-22, with prerequisite
+  `d6107c593b` and companions `583f1aba8b`, `12d3d60f51`). The target says Google did **not** take that
+  series: its AmdSevDxe ASSERT texts are the expansion of AmdSevDxe.c's local
+  `IS_ALIGNED(x, y) ((((x) & ((y) - 1)) == 0))`, which `12d3d60f51` removes. And the target's
+  `SnpPageStateChangeInternal.c` ASSERTs sit one line below the 202302 file's (40/64 vs 39/63), not at
+  the 2024 rework's lines. So U11 is an adapted, function-by-function backport onto the 202302 files,
+  not a transplant. (The new `ALIGN_VALUE` of `836042ffd8` also does not fix G8.)
 
 ### U12 - CLANGDWARF HII resource sections
 - Symptom: target LogoDxe has a 12 KB `.rsrc` (the logo HII package); ours had none. In
@@ -514,6 +538,14 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   re-derived from `Base`. Tried `ALIGN_POINTER`, `ptr += ((UINTN)Base - (UINTN)ptr) & 0xFFF`: closer,
   still register-allocation differences. The extra ~10 bytes push `.text` over a 64-byte boundary, so
   all virtio drivers (Blk, Scsi, Gpu, Net, Rng, Fs) differ in size until this matches.
+
+### G9 - SataControllerDxe IdeInitSetTiming (verified: module identical)
+- Found as the one extra function in an otherwise all-exact module (CR check at line 1118, past the
+  end of upstream's no-op `IdeInitSetTiming`). Decode: range-check Channel/Device; `Pci.Read` of
+  VendorId/DeviceId into a `PCI_TYPE00`; for 8086:7111/8086:7010 read-modify-write config 0x40 and 0x42
+  with bit 15 set. Matching details: a `PCI_TYPE00` (frame size), `Private->PciIo` re-read at each call,
+  and `return EFI_ERROR (Status)` inside the loop (the image returns 1 there; a GCE bug). The comment
+  line above the CR is ours (fills the line the image needs).
 
 ### U2, U3 - observed backports
 - U2 evidence: string `opt/org.tianocode/sp800155evt/%d` (only upstream from 6b256cef01).
@@ -539,6 +571,13 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   | 20-init-17108 (2025-01-09) | 62 | |
   | 21-init-10306 (2025-04) / 22-init-6153 (2025-09) | 62 / 63 | |
   | **23-init-2308 .. 24-init-3796 (2026-01 .. 2026-08)** | **71 -> 72** | 71 with the first G1 draft; 72 after G1 rev 2 |
+
+  Narrowed on the whole image (2026-12-22): `RtMemoryStatusCodeInitializeWorker`
+  (StatusCodeHandlerRuntimeDxe) matches only with 23-init-9894 .. 24-init-211, not 24-init-3796. Full
+  builds (baseline blob count / PE-identical / FFS-identical): 23-init-9894 84/32/38, 23-init-17745
+  73/43/49, 23-init-19482 65/51/57, **24-init-211 and 24-init-455 49/67/73**, 24-init-3356 70/46/52,
+  24-init-3796 (the previous pin) 73/43/48. Re-pinned to 24-init-211 (Chromium build of 2026-07-17);
+  `llvm-objdump` in the image follows the same revision.
 
   The functions that separated releases (`StrnLenS`, `IoRead32`, `DivU64x32Remainder`, ...) differ by
   X86 branch-condition merging decisions; only 2026 trunk makes the same decisions as the target.
@@ -589,8 +628,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-22): **IDENTICAL; 74 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-22): **IDENTICAL; 49 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
@@ -666,5 +705,6 @@ Full-platform build (`make build`, toolchain and switches as pinned; `GCE_BLOBS=
 - `tools/fileversion.py`: which upstream revision of a source file the target was built from, by
   its ASSERT (line, expression) sites; exact-line score plus a shift-tolerant score for patched files.
   (`tools/assertlines.py` now handles XIP PEI/SEC images, whose listings carry ImageBase.)
+- `tools/builderr.sh <log>`: the compiler/linker error behind a quiet `build -q` failure.
 - `make baseline`: exact-hash baseline (see above), via `tools/baseline-build.py`,
   `tools/baseline-override.py` and `tools/hashcheck.py`.

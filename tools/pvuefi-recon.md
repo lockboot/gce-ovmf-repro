@@ -45,6 +45,79 @@ Globals: data_89f1a0 mRequest; data_89e190 fixed request PA (FixedPcdGet64 PcdOv
 0x1600000); data_8b4750 fixed request VA; data_89e188 mRequestSharedPA; (mRequestSharedVA nearby).
 data_89e198 = feature word (PortIO sizes).
 
+## BUILD-DIFF RESULTS (instruction-exact so far; byte-identity gated on final line layout)
+
+Loop: `make build MODULE=GooglePkg/Library/PvUefiLib/PvUefiLib.inf CLEAN=0` (PvUefiLib.inf is temporarily
+in OvmfPkgX64.dsc [Components] for standalone build -- REMOVE before final G21 commit), then
+`make libobj LIB=GooglePkg/Library/PvUefiLib/PvUefiLib OBJ=PvUefiLib FUNC=<name>` to disassemble one fn.
+Compare against work/pvuefi/PvUefiPei.llvm.s (target).
+
+PvUefiWrite (line 143) + PvUefiRead (line 167): BODIES INSTRUCTION-EXACT vs target. Prototypes:
+  VOID   PvUefiWrite (UINT32 Reg, UINT64 Data)  // NOT EFIAPI (args in edi/esi = SysV); Data is UINT64
+  UINT32 PvUefiRead  (UINT32 Reg)               // NOT EFIAPI
+  body: DEBUG((DEBUG_VARIABLE,"PvUefi: %a Ln%d[ - data=0x%Lx]\n",__func__,__LINE__[,Data]));
+        [IoWrite32|return IoRead32]( ((UINTN)Reg << 2) + 0xAD80 [, (UINT32)Data] );
+  Port expr MUST be ((UINTN)Reg << 2) + 0xAD80 to get `movl %edi,%eax; leaq 0xad80(,%rax,4),%rcx`.
+
+PvUefiCall (sub_89c881): FUNCTIONALLY CORRECT + ~95% instruction match. Real structure (was richer than
+the first decode):
+  VOID PvUefiCall (VOID) {
+    if (PvUefiIsConfidential() && PvUefiUsePortIoCall()) {   // sub_89ceec && sub_89cf2c(__pure,ret 0 here)
+      DEBUG((DEBUG_VARIABLE,"PvUefi: %a Ln%d\n",__func__,__LINE__)); PvUefiPortIOCall(); return;  // tailcall sub_89c6e6
+    }
+    if (PvUefiRequestInPlace()) {            // sub_89cf0c (= !PvUefiIsConfidential); TRUE -> host reads guest mem
+      RequestPaPtr = &mRequestPa;            // data_89e188 (defaults to &mRequest in InitRequest)
+    } else {                                 // confidential -> fixed shared region
+      if (mRequestSharedPA == 0) {           // data_89e190
+        mRequestSharedPA = PcdGet64(PcdOvmfPvUefiSharedMemBase);          // MEMORY LOAD (see below)
+        ASSERT(mRequestSharedPA != 0);                                    // line 503 (0x1f7)
+        ASSERT(sizeof(PVUEFI_REQUEST_V1) <= PcdGet64(PcdOvmfPvUefiSharedMemSize)); // line 504 (0x1f8)
+        mRequestSharedVA = (VOID*)(UINTN)mRequestSharedPA;                // data_8b4750 = PA (identity)
+      }
+      CopyMem(mRequestSharedVA, &mRequest, sizeof(PVUEFI_REQUEST_V1));
+      RequestPaPtr = &mRequestSharedPA;
+    }
+    RequestPa = *RequestPaPtr;
+    DEBUG((...,"RequestPA=0x%Lx",...,RequestPa));    // line 549 (0x225); PvUefiCall's own DEBUGs = 539/549
+    PvUefiWrite(0, RequestPa);
+    while ((PvUefiRead(0) & 3) == 2) {}
+    if (PvUefiRequestInPlace()) return;      // RE-CALLS sub_89cf0c (NOT cached -- I/O between prevents CSE)
+    ASSERT(mRequestSharedVA != NULL);        // line 524
+    CopyMem(&mRequest, mRequestSharedVA, sizeof(PVUEFI_REQUEST_V1));
+  }
+  NB the asserts 503/504 carry LINES LOWER than PvUefiCall's own DEBUGs (539/549) -> the fixed-region setup
+  is an inlined helper (source ~lines 500-525) that clang inlines into PvUefiCall; keep it a separate
+  function so the inlined asserts get lines 503/504/524. Predicates sub_89ceec/sub_89cf0c/sub_89cf2c are
+  separate out-of-line functions (real calls in the image).
+
+*** KEY FINDING -- PcdGet64, NOT FixedPcdGet64, for the request-region PCDs ***
+FixedPcdGet64(X) -> _PCD_VALUE_X (literal) -> folded IMMEDIATE (movq $0x1600000). The image does a MEMORY
+LOAD (movq 0x..(%rip),%rax) = PcdGet64(X) -> _PCD_GET_MODE_64_X -> extern const _gPcd_FixedAtBuild_X. Using
+PcdGet64 also keeps ASSERT 504 alive (sizeof <= <non-const Size> is not folded to TRUE). So: INF lists the
+PCDs in [Pcd] (not [FixedPcd]) + depends on PcdLib; source uses PcdGet64. The stringized ASSERT still reads
+"_gPcd_FixedAtBuild_PcdOvmfPvUefiSharedMemSize" (both macros expand the token the same way). Applies to
+EVERY PCD reference in PvUefiLib.
+
+*** TECHNIQUE -- stubbing callees during the build-diff loop (user-endorsed) ***
+To iterate a caller before its callees are reconstructed, define each callee as __attribute__((noinline))
++ external (non-static). noinline forces it out-of-line so the caller's `callq` matches; external linkage
+defeats IPSCCP constant-propagation (dead-branch elision), per the GSetup lesson. Remove the noinline once
+the real body lands (Google's source stays out-of-line naturally). CAVEAT: a too-simple stub can still be
+CSE'd across the caller (e.g. a pure `mX!=0` predicate cached in a reg instead of re-called), changing the
+frame (pushq %rbx; bigger sub) -- that residual vanishes with the real (non-CSE-able) body.
+
+*** KEY FINDING -- __LINE__ couples each function to the FILE LAYOUT ***
+The only diff from target is the __LINE__ immediate. My build has the fn at a different line so clang emits
+`pushq $imm8; popq %r9` (small line #) where target has `movl $0x8f,%r9d` (143 > 127 -> no imm8). The
+encoding converges automatically ONCE THE DEBUG IS ON THE TARGET LINE. So a PvUefiLib fn is only truly
+byte-identical when positioned at its real source line. Consequence: finalize layout LAST -- the preamble
+(file header + includes + full PVUEFI_REQUEST_V1 struct + globals) must be ~136 lines so PvUefiWrite's
+`VOID` lands on line 137 / DEBUG on 143, and inter-function spacing must hit each anchor (143,167,392,...).
+That means the FULL request struct (all call arms) must be reconstructed before the preamble length is
+final. Workflow: (1) get every fn BODY instruction-exact via libobj; (2) reconstruct the full struct +
+globals; (3) final layout pass positions all DEBUG/ASSERT __LINE__s to their anchors; (4) byte-identical.
+Milestone unit = "instruction-exact" per fn; literal byte-identity is the layout pass at the end.
+
 ## FixedAtBuild PCDs consumed by PvUefiLib (CONFIRMED, peer added them to OvmfPkg.dec @ 591b705b0d)
 
 PvUefiLib.c (my scope) uses FixedPcdGet64 on BOTH, pulled in via my PvUefiLib.inf [FixedPcd]:
@@ -187,6 +260,22 @@ Where to read each function (sub_ addrs are per-module; PvUefiLib.c is recompile
   Still to find: PvUefiGetFirmwareInfo (asserts 1414/1418, DataSize==sizeof(FirmwareVersion)),
     PvUefiLogBootInfo, PvUefiLogModuleLoadEvent (DxeCore), PvUefiSetMode,
     PvUefiKernelPageTablesEnabled, PvUefiGoneVirtual, the shared-page alloc path.
+
+PvUefiLib.c FUNCTION/LINE LAYOUT (order the SOURCE by __LINE__, NOT by .text address!). In this single TU
+with -Oz, clang REORDERS static helpers: e.g. sub_89c37a..sub_89c3d0 sit at LOW addresses (0x89c3..) but
+HIGH source lines (the shared-page path, asserts 629/646/651). So .text order != source order for statics.
+Ground truth for source position = the __LINE__/ASSERT numbers. Known anchors (PvUefiPei, addr -> line):
+  sub_89c2d9 PvUefiWrite      line 143 (DEBUG 0x8f)
+  sub_89c32d PvUefiRead       line 167 (DEBUG 0xa7)
+  sub_89c6e6 PvUefiPortIOCall lines 392/423/425 (asserts 0x188/0x1a7/0x1a9) + a DEBUG
+  sub_89c881 PvUefiCall       lines 503/524 (asserts 0x1f7/0x20c: data_89e190==0 check / copy-back) + DEBUG
+  sub_89c3d0 (static)         shared-page alloc helper (calls sub_899d51(0x1e,..)=AllocatePages); lines ~629/651
+  sub_89ca84 InitRequest      (DEBUG "PVUEFI_CALL=%d" + "RequestSize"); after PvUefiCall in addr, line TBD
+  sub_89cb7d GetVariable, sub_89cd59 GetNextVariableName (PEI ReadOnlyVariable2 impls)
+  sub_89ceec/sub_89cf0c path predicates; sub_89cf2f/sub_89cf58 public wrappers (drop arg1)
+To get each fn's exact __LINE__ immediates when writing it: read work/pvuefi/<MOD>.llvm.s around its addr;
+the DebugPrint call is `movl $0x100,%ecx; leaq <fmt>,%rdx; leaq <func>,%r8; movl $<LINE>,%r9d; callq <thunk>`
+(MS ABI). __LINE__ is the %r9d immediate; it MUST match byte-for-byte (literal operand in .text).
 
 PvUefiLib.c ASSERT line map (EXACT exprs; container has llvm-objdump at /opt/llvm-tools/bin now, so
 tools/assertlines.py works). Regenerate/extend to other linkers:

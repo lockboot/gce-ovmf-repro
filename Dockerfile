@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # llvm-objdump (+ nm, dwarfdump) from the same Chromium LLVM revision as the pinned compiler, for
 # make asmdiff/fnmatch/libobj and ad-hoc disassembly (the clang snapshot itself has no objdump).
 # On PATH as llvm-objdump.
-ARG LLVM_TOOLS_REV=llvmorg-24-init-3796-g20e97c4b-1
-ARG LLVM_TOOLS_SHA256=e571e06dc9231781a2887aee1b47b20371357dab7b367319d24ee8882ae4709a
+ARG LLVM_TOOLS_REV=llvmorg-24-init-211-g4584a648-1
+ARG LLVM_TOOLS_SHA256=33dfd9bf88c2ba1fb5a870f177165933f5ea80cf94a83a1b5077e582c56d5f1d
 RUN wget -qO /tmp/llvmobjdump.tar.xz https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/llvmobjdump-${LLVM_TOOLS_REV}.tar.xz \
     && echo "${LLVM_TOOLS_SHA256}  /tmp/llvmobjdump.tar.xz" | sha256sum -c - \
     && mkdir -p /opt/llvm-tools && tar -xJf /tmp/llvmobjdump.tar.xz -C /opt/llvm-tools \
