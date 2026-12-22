@@ -71,6 +71,11 @@ but not for the trust question. See README "Security findings" for the summary.
 | G10 | gce | verified | review | CC detection: `ConfidentialComputingGuestHas` probes CPUID 0x8000001F + SEV_STATUS MSR instead of `PcdConfidentialComputingGuestAttr`; `MemEncryptTdxIsEnabled` = cached `TdIsEnabled()` | reconstructed from target | `faf1830cc2`, `2ef64f6613` |
 | G11 | gce | verified (functions) | review | `QemuFwCfgDxeLib` constructor: fw_cfg `etc/csm-boot`, `etc/disable-csm`, `goog/early-pci` into the B7 PCDs | reconstructed from target | `5e7405dda3` |
 | G12 | gce | verified | none | BaseMemEncryptSevLib (Dxe/Pei/Sec) INFs list `PcdOvmfPvUefiSharedMemBase/Size` (+18 AutoGen.c lines in every module linking it) | AutoGen ASSERT line offsets correlated with the library set | `55ae4f15ee` |
+| U13 | backport | verified | none | `3fab32d41d` NetworkPkg: TcpIcmpInput initializes IcmpErrIsHard/IcmpErrNotify (+DxeHttpLib) | upstream 2022-11-08 Michael Kubacki, in 202305 | `16f2fd24a0` |
+| U14 | backport | verified | none | `27727338b2` PciHotPlugInitDxe: no IO reservation by default; `638dfb4135` fix IO window size | upstream 2023-05/06 Gerd Hoffmann | `abd2590310`, `61618b34f7` |
+| G13 | gce | verified | none | VirtioScsiDxe accepts MaxChannel 0 or 1 (upstream: 0 only) | reconstructed from target | `420721f0af` |
+| G14 | gce | verified | review | PciHotPlugInitDxe takes resource-reservation hints from Google (vendor 0x1AE0) PCI bridges as well as Red Hat ones | reconstructed from target | `d1488a13fa` |
+| G15 | gce | verified | review | SmbiosPlatformDxe: SMBIOS tables from fw_cfg `etc/smbios/smbios-tables-uefi` (fallback `smbios-tables`), no PcdQemuSmbiosValidated gate; last-structure/done flags for SmbiosDxe | reconstructed from target | `bae73b0610` |
 | F1 | build (FDF/DSC) | verified (layout) | review | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | none | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | none | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -661,13 +666,42 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-22): **IDENTICAL; 47 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-22): **IDENTICAL; 43 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
 Getting here needed no edk2 change beyond the ledger, only the iasl version (B5): the last difference
 was RamDiskDxe's SSDT Creator Revision.
+
+## Delta log (module by module)
+
+Every difference from upstream edk2 found while making a module byte-identical, in the order found.
+*Origin* says whether it is an upstream commit Google carries (a backport) or Google's own change;
+*Security* uses the ledger scale. A module is listed once it is identical (or the delta is confirmed).
+
+| Module | Delta | Origin | Security | Entry |
+|---|---|---|---|---|
+| (all) | Compiler: clang trunk 2026-07-17 (24-init-211), NASM 3.01, iasl 20250807, no LTO | toolchain | none | B1, B5 |
+| (all with HII resources) | CLANGDWARF HII resource sections (logo etc.) | upstream 2023-05 | none | U12 |
+| SataController | `IdeInitSetTiming` programs PIIX IDE timing (upstream no-op); returns `EFI_ERROR(Status)` (=1) on config errors, a bug | GCE | none | G9 |
+| QemuRamfbDxe, QemuKernelLoaderFsDxe (+ all fw_cfg users) | fw_cfg constructor reads `etc/csm-boot`, `etc/disable-csm`, `goog/early-pci` into PCDs | GCE | review | G11, B7 |
+| (all SEV-lib users) | SEV attribute probed from CPUID/SEV_STATUS MSR, not the PCD; TDX check = cached `TdIsEnabled()` | GCE | review | G10 |
+| (all SEV-lib users) | BaseMemEncryptSevLib INFs list the PvUefi request-region PCDs (unused; +18 AutoGen lines) | GCE | none | G12 |
+| TcpDxe | `TcpIcmpInput` locals initialized | upstream 2022-11 | none | U13 |
+| VirtioScsiDxe | accepts devices reporting MaxChannel 1 (driver still uses channel 0 only) | GCE | none | G13 |
+| PciHotPlugInitDxe | IO-window changes; reservation hints also from Google (0x1AE0) bridges | upstream 2023 + GCE | review | U14, G14 |
+| SmbiosPlatformDxe | SMBIOS tables from GCE fw_cfg file `etc/smbios/smbios-tables-uefi`; upstream's validation gate removed; flags to SmbiosDxe | GCE | review | G15 |
+
+Problems encountered (method notes):
+- Line numbers are bytes: every ASSERT carries `__LINE__`, so a reconstruction must also match line
+  counts; comments marked "ours" fill lines whose content the image cannot show.
+- `static` vs not, `volatile`, declaration order and if/else shape all change codegen; the image is
+  the arbiter (see `tools/reconstruct-module.md`).
+- AutoGen.c line counts depend on which PCDs every linked library's INF lists, even unused ones; an
+  INF edit can change bytes in modules that never call the library (G12). Adding a library class to an
+  INF can change link order (G11's `PcdLib`).
+- OVMF builds its own copies of some drivers (`OvmfPkg/SataControllerDxe`, not MdeModulePkg's).
 
 ## Library set (in progress)
 

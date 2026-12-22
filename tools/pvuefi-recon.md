@@ -258,9 +258,45 @@ sub_89ca84 in PvUefiPei):
   2  = GetNextVariableName
   3  = SetVariable
   4  = QueryVariableInfo
+  0  = SetMode                 (sub_404d7c PvUefiSetMode(UINT32 Mode): 2 DEBUGs, InitRequest(0),
+                                 req.u.SetMode.Mode=Mode (union+0x00, UINT64), PvUefiCall, return status; DONE)
   6  = AuthenticodeVerify
   0xc= RegisterLockedVariable
-  (5, 7-0xb, 0xd+ : TBD -- Pkcs7GetSigners/X509GetTbsCert/GetFirmwareInfo/Log*/SetMode likely fill these.)
+  (5, 7-0xb, 0xd+ : TBD -- Pkcs7GetSigners/X509GetTbsCert/GetFirmwareInfo/Log* likely fill these.)
+
+PvUefiRuntimeDxe MODULE (G23) -- FULL DECODE (the module's own .c, NOT PvUefiLib). Entry sub_4058c0
+(ImageHandle=arg1, SystemTable=arg2 @ rsi/rdi EFIAPI). data_409088 = gBS. Flow (asserts PvUefiRuntimeDxe.c
+line in []):
+  1. gBS->CreateEventEx(0x200 EVT_NOTIFY_SIGNAL, 0x10 TPL_NOTIFY, sub_405833, NULL, &ReadyToBootGroup
+     [data_40753c], &Event) [0x85]. sub_405833 = PvUefiSetMode(3) (tailcall sub_404d7c(3)).
+  2. gBS->CreateEventEx(..., sub_40583b, NULL, &ExitBootServicesGroup [data_40755c], &Event) [0x90].
+  3. gRT overrides (arg2->RuntimeServices @ +0x58): GetVariable[+0x48]=sub_404e73, GetNextVariableName
+     [+0x50]=sub_40504f, SetVariable[+0x58]=sub_4051e2, QueryVariableInfo[+0x80]=sub_40532c.
+  4. gBS->InstallMultipleProtocolInterfaces(&Handle [data_41f6f0], &{CD3D0A05-9E24-437C-A891-1EE053DB7638}
+     [data_4075bc], &Interface [data_409000], NULL) [0xa1] -- GCE protocol #1 WITH interface.
+  5. gBS->InstallProtocolInterface(&Handle, &gEfiVariableArchProtocolGuid [data_4075ac = 1E5668E2-8481-
+     11D4-BCF1-0080C73C8881], EFI_NATIVE_INTERFACE 0, NULL) [0xad] -- arch marker.
+  6. gBS->InstallProtocolInterface(&Handle, &gEfiVariableWriteArchProtocolGuid [data_40759c = 6441F818-
+     6362-4E44-B570-7DBA31DD2453], 0, NULL) [0xb9] -- arch marker.
+  7. gBS->CreateEventEx(..., j_sub_404d3e, NULL, &gEfiEventVirtualAddressChangeGuid [data_40754c =
+     13FA7698-C831-49C7-87EA-8F43FCC25196], &Event) [0xc6] -- SVAM handler (converts the gRT fn ptrs).
+  8. sub_40575d(sub_404e73) [0xda] -- registers GetVariable somewhere (VariablePolicy / a notify?).
+  9. gBS->InstallMultipleProtocolInterfaces(&Handle, &{81D1675C-86F6-48DF-BD95-9A6E4F0925C3} [data_4075cc],
+     &Interface [data_409008], NULL) [0xe2] -- GCE protocol #2 WITH interface.
+  return Status.
+TODO to build it: (a) the 2 GCE protocol GUIDs (CD3D0A05.. and 81D1675C..) -> GooglePkg.dec [Protocols]
++ their interface structs (data_409000/data_409008 contents); (b) handlers sub_40583b (ExitBootServices),
+j_sub_404d3e/sub_404d3e (SVAM; note sub_404d3e also carries the "PvUefiKernelPageTablesEnabled" DEBUG --
+likely two merged or the SVAM converts fn ptrs then checks KPT); (c) sub_40575d. For the FIRST SHA the
+module only needs to BUILD from source (baseline fills any non-match) -- a functional subset (events + gRT
+override + the 4 protocol installs) is enough; full handler bytes come in the byte pass.
+INF: MODULE_TYPE=DXE_RUNTIME_DRIVER, FILE_GUID 4CF92BEA-7BC3-4537-AF26-16C5D6AC71BB, ENTRY_POINT=<entry>,
+[Sources] PvUefiRuntimeDxe.c, [LibraryClasses] UefiDriverEntryPoint/UefiRuntimeServicesTableLib/
+UefiBootServicesTableLib/UefiRuntimeLib/DebugLib/BaseLib/BaseMemoryLib/PvUefiLib, NO [Depex] (BaseTools
+composes PcdProtocol AND DevicePathUtilities from DxePcdLib+UefiDevicePathLib). Move the [Components] entry
+out of the GCE_BLOBS block (G20-style); drop from extract-blobs.py. Rebase onto 55ae4f15ee before the SHA.
+Peer owns DSC/library-set; PvUefiLib keeps MemEncryptSevLib (transitive, no asserts so absent from peer's
+__FILE__ scan).
 Helpers shared by all callers: sub_404c21()=max data payload size (RuntimeDxe); sub_404c45(code)=InitRequest;
 sub_404a42()=PvUefiCall; sub_4018dc=CopyMem; sub_401b9d=StrnCpyS.
 

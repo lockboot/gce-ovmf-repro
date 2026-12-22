@@ -55,6 +55,29 @@ headers, and INF. There is no randomness to fight — only source form to match.
    - Print/alloc ordering and which args are constants (e.g. a `delta` that's always `sizeof(T)`
      should be written as the constant, not `new - old`).
 
+7. **A constant/flag predicate the image CALLS (not inlines) lives in a SEPARATE library/TU.** If the
+   target keeps a dead branch guarded by a function that just `return FALSE;` (e.g. a disabled-feature
+   or telemetry-enabled flag), that function is in a *different object*. Because there's no LTO, clang
+   compiling your `.c` sees only its extern decl, cannot constant-fold, and KEEPS the dead branch —
+   matching the image. Define such predicates in their own INF/`.c` (a separate LibraryClass), declare
+   them `extern` in the caller. Defining them in the same TU makes clang fold the branch away.
+   (PvUefiLib: `PvUefiUsePortIoCall`, the telemetry-enabled gate, etc. → a GCE feature/telemetry lib.)
+
+8. **Use `sizeof(T)`, not the literal, for a size the image also uses elsewhere.** clang shares the one
+   constant (e.g. a request-size default that equals the `ZeroMem` length) → the `movl $0xNN,%esi;
+   movl $0xNN,%edx` hoist matches. A bare literal may not get shared.
+
+9. **Mirror the image's control structure, not just its logic.** A combined mask test
+   `if (f & (A|B))` compiles branchless (`and/shr/or`, `cmov`); the image's nested
+   `if (f&A){...}else{...if(f&B)...}` compiles to the `btl/jb/jae` branch chain. Likewise a 3-way null
+   guard: `if (a&&b&&c)` may go branchless, nested `if`s give the per-arg `je` short-circuit the image
+   uses. Match the nesting.
+
+10. **Globals the image tests against 0 (`cmpb $0`/`cmpq $0`+`je`) are NON-static.** A `static` global
+    makes clang compare against 1 (it tracks the initializer). Declaration order sets `.bss`/`.data`
+    layout, so order globals to match the image's relative addresses. (Pairs with lever 1: external
+    linkage defeats the value-tracking that rewrites the compare.)
+
 ## Workflow
 
 1. **Inventory** the module's source files from its `__FILE__` strings (the image is a DEBUG build, so

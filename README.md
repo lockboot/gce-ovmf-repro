@@ -37,7 +37,8 @@ and the reports. Our own build is reproducible: two independent checkouts give t
 What Google changed relative to upstream edk2 that matters for trusting GCP TDX, independent of
 byte-for-byte reproduction. "Verified" means reconstructed from the image and confirmed by an
 identical build of that code; "observed" means read from the image's code and strings but not yet
-rebuilt. Each item links to its ledger entry in `PATCHES.md` (Security column: critical / review).
+rebuilt. Each item links to its ledger entry in `PATCHES.md` (Security column: critical / review); the
+per-module delta log there lists every difference from upstream found so far.
 
 Critical:
 - **Secure Boot verification is delegated to the host** (B13, PvUefiLib; observed). The image's
@@ -72,12 +73,12 @@ evidence for every row: `PATCHES.md`.
 
 | Area | Status |
 |---|---|
-| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 47 not-yet-matching modules gives the target's SHA-256 |
-| Base | edk2-stable202302 (`f80f052277`), 36 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
+| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 43 not-yet-matching modules gives the target's SHA-256 |
+| Base | edk2-stable202302 (`f80f052277`), 42 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
 | Toolchain | Identified and pinned: LLVM trunk of 2026-07-17 (Chromium snapshot 24-init-211), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
 | Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
-| Modules, PE level (`make compare`) | 69 of 112 byte-identical |
-| Modules, FFS level (`tools/ffscompare.py`) | 75 of 124 identical (includes the binary stand-ins below) |
+| Modules, PE level (`make compare`) | 73 of 112 byte-identical |
+| Modules, FFS level (`tools/ffscompare.py`) | 79 of 124 identical (includes the binary stand-ins below) |
 | ResetVector / SEC metadata | Byte-identical (U9, U10) |
 | Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |
 | GSetup (GooglePkg) | From source, finishing: 109 of 131 functions exact, remaining differences are ordering (G20) |
