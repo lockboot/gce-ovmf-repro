@@ -9,7 +9,7 @@ stack and walking each INF's [LibraryClasses] in order, ConsumedBy edges, the co
 topological sort, then reverse. Prints the resulting library order (the link order and the
 constructor call order). Hypotheses: --edge Lib:Class adds class Class to library Lib's
 [LibraryClasses] (appended), --drop Lib:Class removes one; --ctor/--noctor force whether Lib has a constructor. Lib is the
-instance BASE_NAME.
+instance BASE_NAME. --classes A,B,C replaces the module INF's [LibraryClasses] order.
 """
 import os
 import re
@@ -45,6 +45,7 @@ def main():
         sys.exit(__doc__)
     edk2, mdir = args[0], args[1]
     extra, force, drop = {}, {}, {}
+    override = None
     k = 2
     while k < len(args):
         if args[k] == '--discovery':
@@ -56,6 +57,8 @@ def main():
         elif args[k] == "--drop":
             lib, cls = args[k + 1].split(":")
             drop.setdefault(lib, []).append(cls)
+        elif args[k] == "--classes":
+            override = args[k + 1].split(",")
         elif args[k] in ("--ctor", "--noctor"):
             force[args[k + 1]] = args[k] == "--ctor"
         k += 2
@@ -80,6 +83,8 @@ def main():
                       "ctor": force.get(name, "CONSTRUCTOR" in defines)}
         inst.setdefault(lc, name)
     _, mclasses = parse_inf(module_inf)
+    if override:
+        mclasses = override
     # discovery (stack), as BaseTools
     stack = [("<module>", mclasses)]
     found = OrderedDict()

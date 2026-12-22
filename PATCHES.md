@@ -80,6 +80,10 @@ but not for the trust question. See README "Security findings" for the summary.
 | G17 | gce | observed | review | NvmExpressDxe: `Supported` refuses Google NVMe controllers (vendor 0x1AE0) marked non-boot by a vendor-specific PCI capability (ID 9, dword+4 >= 5, dword+8 bit 0): " == Skipping NVMe disk that is not a boot disk" | target code + strings; not upstream | - |
 | U15 | backport | verified | none | `33f517445b` SmbiosDxe: pointer and buffer overflow (CodeQL) fixes | upstream 2022-11-08 Erich McMillan, in 202305 | `68b4c02da8` |
 | G18 | gce | verified | none | SmbiosDxe: handle-in-use check only after installation (Flag2); SMBIOS tables built only at the last record (Flag1) | reconstructed from target | `50fa708cd8` |
+| G19 | gce | observed | critical | QemuFwCfgAcpiPlatform: GCE ACPI loader extensions: new host commands (AddPciRootStage1/2, AddPciHoles, DumpBytes), "Compare Only" mode, PCI CRS whitelist from fw_cfg `etc/pci-crs-whitelist`, DSDT rewritten per PCI bus | target strings (InstallQemuFwCfgTables 0.44, TpmMeasureAndLogData 0.26); not upstream | - |
+| U16 | backport | verified | none | `9d3fe85fcc` Ip4Dxe: Fix Reset To Default (free address arrays) | upstream 2023-12-14 Ashish Singhal | `95b7b66a20` |
+| U17 | backport | verified | review | `1b53515d53`, `fac297724e` UefiPxeBcDxe: CVE-2023-45234, CVE-2023-45235 (PixieFail) | upstream 2024-01-26 Doug Flick | `09e85dbab5`, `1d3d5c73a2` |
+| U-v | backport | absent | review | NOT in the image: `1904a64bcc` CVE-2023-45236 (TcpDxe predictable ISN) and `4c4ceb2ceb` CVE-2023-45237 (network PRNG), both PixieFail 2024-05; also `212cf07aaa`/`8a41004643` TDX MapGPA retry (2023-11) | TcpDxe/UefiPxeBcDxe/TdxDxe identical or string-proven without them | - |
 | F1 | build (FDF/DSC) | verified (layout) | review | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | none | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | none | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -670,8 +674,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-22): **IDENTICAL; 42 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-22): **IDENTICAL; 40 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18; 40 after U16/U17). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
@@ -697,6 +701,8 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | PciHotPlugInitDxe | IO-window changes; reservation hints also from Google (0x1AE0) bridges | upstream 2023 + GCE | review | U14, G14 |
 | SmbiosPlatformDxe | SMBIOS tables from GCE fw_cfg file `etc/smbios/smbios-tables-uefi`; upstream's validation gate removed; flags to SmbiosDxe | GCE | review | G15 |
 | SmbiosDxe | CodeQL overflow fixes; table publication deferred to the last record, duplicate-handle check only after installation (GCE flags) | upstream 2022-11 + GCE | none | U15, G18 |
+| Ip4Dxe | Reset-to-default frees the address arrays | upstream 2023-12 | none | U16 |
+| UefiPxeBcDxe | PixieFail fixes CVE-2023-45234/45235 present; CVE-2023-45237 (and TcpDxe's CVE-2023-45236) absent | upstream 2024-01; later fixes missing | review | U17, U-v |
 
 Open (found, not yet reproduced):
 - TdxDxe (G16): every TdxDxe.c ASSERT after line 112 is 275 lines later in the image (upstream's TdxDxe.c
@@ -719,6 +725,12 @@ Open (found, not yet reproduced):
   and returns EFI_UNSUPPORTED. The host thereby decides which NVMe disks the firmware will drive. 96
   added lines before line 1110; Start/Stop/DriverEntry also differ. Security: review (boot-device policy
   set by the host).
+- QemuFwCfgAcpiPlatform (G19): the host-driven ACPI table loader is extended with GCE commands
+  (`ProcessCmdAddPciRootStage1/2`, `ProcessCmdAddPciHoles`, `ProcessCmdDumpBytes`), a "Compare Only" mode
+  (`ASSERT (!EFI_ERROR (Status) || CompareOnly)`), a PCI resource whitelist read from fw_cfg
+  `etc/pci-crs-whitelist`, and DSDT generation per PCI bus ("Writing DSDT for bus %x ..."). Large;
+  `InstallQemuFwCfgTables` is 0.44 similar. Security: critical (host-supplied commands shape the guest's
+  ACPI tables, which the OS trusts).
 - VirtioNetDxe, PlatformDxe: extra constructors attributable only to the modules themselves (G5 and a
   GCE PlatformDxe).
 

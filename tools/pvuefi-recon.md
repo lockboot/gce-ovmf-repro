@@ -125,6 +125,24 @@ Two reusable techniques that turned ~90% -> instruction-exact:
 The transport SPINE is now done: PvUefiRead/Write (exact), InitRequest (exact), PvUefiCall (live logic
 exact; dead PortIO gate elided -- byte-only), all leaves functionally correct.
 
+## G23 FIRST BUILD (PvUefiRuntimeDxe from source)
+
+Builds + links PvUefiLib. fnmatch: 117/145 functions exact; target 7426 insns / built 6499 / 5725 match.
+(Comparable to GSetup's 116/126 first pass.) make build MODULE=GooglePkg/PvUefiRuntimeDxe/PvUefiRuntimeDxe.inf
+then make fnmatch MOD=PvUefiRuntimeDxe. DSC changes to build it: added PvUefiRuntimeDxe.inf to [Components]
+(out of GCE_BLOBS), PvUefiLib|... to [LibraryClasses], temporary explicit [Depex] in the INF.
+Non-exact buckets (roadmap to byte-identical):
+  (1) PvUefiLib fns (Write/Read/InitRequest/Call/variable/SetMode): structurally right, ~0.70-0.86 -- the
+      diff is the __LINE__ immediates + source POSITION (layout pass) + guard/regalloc. Fixing PvUefiLib's
+      layout makes these exact in ALL 11 consumers at once = highest leverage. THIS is "the register
+      allocator" grind.
+  (2) module fns (PvUefiRuntimeDxeInitialize 0.66, PvUefiSetMode 0.71, handlers, PvUefiRuntimeCommit 0.36):
+      my first-cut reconstructions -- tune per-fn.
+  (3) WRONG lib instances (PEER's DSC library-set): ConfidentialComputingGuestHas 0.25 (needs GCE's patched
+      CPUID/MSR version, not stock), LibPcdGet64 0.78 (BasePcdLibNull vs DxePcdLib).
+  (4) MISSING libs (~900-insn gap, built<target): DxePcdLib + UefiDevicePathLibDevicePathProtocol not
+      linked -- add to the module's resolved lib-set (depex composes from them too).
+
 ## BUILD-DIFF RESULTS (instruction-exact so far; byte-identity gated on final line layout)
 
 Loop: `make build MODULE=GooglePkg/Library/PvUefiLib/PvUefiLib.inf CLEAN=0` (PvUefiLib.inf is temporarily
