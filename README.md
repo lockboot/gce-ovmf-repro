@@ -32,6 +32,39 @@ CI (`.github/workflows/build.yml`) runs the same steps and publishes the from-so
 and the reports. Our own build is reproducible: two independent checkouts give the same
 `OVMF.fd` (sha256 `e55f9314...cefa8198` at `gce-tdx-624ac419/baseline-2026-12-22`).
 
+## Security findings
+
+What Google changed relative to upstream edk2 that matters for trusting GCP TDX, independent of
+byte-for-byte reproduction. "Verified" means reconstructed from the image and confirmed by an
+identical build of that code; "observed" means read from the image's code and strings but not yet
+rebuilt. Each item links to its ledger entry in `PATCHES.md` (Security column: critical / review).
+
+Critical:
+- **Secure Boot verification is delegated to the host** (B13, PvUefiLib; observed). The image's
+  `BaseCryptLib` PKCS#7, X.509 and Authenticode functions send the data to the hypervisor through
+  `PvUefiLib` (I/O port 0xAD80 and a shared request buffer) and use its verdict; for Authenticode the
+  guest's clock is sent along. UEFI variables are also served by the host. In the TDX threat model the
+  host is untrusted, so the host decides what passes Secure Boot.
+- **Host-visible request region** (B7; observed): PlatformPei publishes a fixed region at 0x1600000
+  (128 KiB) that DxeIpl maps shared (unencrypted) next to the GHCB; every PvUefiLib request and reply
+  crosses it.
+- **GSetup** (G20; reconstructed, not yet byte-identical): enrolls PK, KEK, db, dbx, MokList and
+  MokListX from files under `EFI\Google\GSetup` on a disk, and sets up boot entries, when PK is not set.
+- **Unreviewable binaries in the measured image** (B3, F4): the CSM (SeaBIOS) blob, and until they are
+  rebuilt, PvUefiPei, PvUefiRuntimeDxe and TrEEAcpi.
+
+Review:
+- **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
+  `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
+  plus `etc/networking` for virtio-net (G5).
+- **Confidential-computing detection** (G0 verified; G10 reconstructed): TDX detection uses a cached
+  `TdIsEnabled()`, and the SEV attribute is probed from CPUID 0x8000001F and the SEV_STATUS MSR instead
+  of the platform PCD.
+- **Assertion reporting to the host** (G1; verified): ASSERT messages go to I/O port 0x504 and an
+  assertion can reset the guest.
+- TDX/SEV interface backports (U1, U6, U9, U10, G2, G4, G7), host-supplied measurement inputs (U2), the
+  crypto implementation (BoringSSL, B6/B11) and the TPM configuration (B8, B12).
+
 ## Progress
 
 As of 2026-12-22, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`). Details and
@@ -40,7 +73,7 @@ evidence for every row: `PATCHES.md`.
 | Area | Status |
 |---|---|
 | Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 49 not-yet-matching modules gives the target's SHA-256 |
-| Base | edk2-stable202302 (`f80f052277`), 32 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
+| Base | edk2-stable202302 (`f80f052277`), 34 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
 | Toolchain | Identified and pinned: LLVM trunk of 2026-07-17 (Chromium snapshot 24-init-211), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
 | Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
 | Modules, PE level (`make compare`) | 67 of 112 byte-identical |

@@ -43,51 +43,59 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 
 ## Entries
 
-| ID | Kind | Status | Change | Origin | Commit |
-|---|---|---|---|---|---|
-| B1 | build | verified | No LTO: drop `-flto` from `DEBUG_CLANGDWARF_X64_{CC,DLINK}_FLAGS` | inferred from binary | `7a5a3c7923` |
-| B2 | build | verified | `PcdDebugPropertyMask` 0x2F -> 0x4F | target PCD data | `efacddaaab` |
-| B3 | build | applied (untracked file) | `OvmfPkg/Csm/Csm16/Csm16.bin` extracted from target | target FFS | - |
-| G0 | gce | verified | `IoLibInternalTdx.c`: `IsTdxGuest()` back to cached `TdIsEnabled()` (pre-`7012cb73c4` body), CcProbeLib dependency kept | reconstructed; relates to upstream 2022-04-19, Min Xu | `f70c62e339` |
-| U1 | backport | verified | `07c49d5d40` TDVMCALL expose-regs mask 0xffec -> 0xffcc | upstream 2024-02-27, Ceping Sun | `684b2e8d9a` |
-| G1 | gce | verified | `PlatformDebugLibIoPort`: ASSERT report to host port 0x504, reset-on-assert bit 0x40 | reconstructed | `791430ce80`, `0fbf22e8ec` |
-| G2 | gce | verified | `TdVmcall.nasm`: second TDVMCALL entry point, mask 0xffffffcc | reconstructed | `b1e7dd6f52` |
-| G3 | gce | verified (line filler) | `SafeString.c`: +7 lines above `StrnLenS`, content unknown | reconstructed | `782eae3c1d` |
-| U4 | backport | verified | `a257988f59` CLANGDWARF `-Wl,-z,notext` | upstream 2023-04-03, Ard Biesheuvel | `713fe11ac3` |
-| U5 | backport (adapted) | applied | `9ccf8751a7` `push strict dword` -> `qword` for NASM 3, applied to `Xcode5ExceptionHandlerAsm.nasm` | upstream 2025-11-03, Gerd Hoffmann | `c6b82c342c` |
-| U6 | backport | applied | `9389b9a208` `TD_RETURN_DATA`: `NumVcpus` before `MaxVcpus` (spec order) | upstream 2024-06-26, Xiaoyao Li | `f8724fa6b9` |
-| G4 | gce | applied | `TdCall.nasm`: second TDCALL entry point with a fifth input in R9 | reconstructed | `dfd0c11439` |
-| B7 | build (DSC/DEC/INF) | verified | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19`, `be490a8970`, `591b705b0d` |
-| U11 | backport | parked (PCDs only) | Upstream SVSM series (`AmdSvsmLib`) and SVSM vTPM `e868ece3c7`: `AmdSvsmLib.c` and `SVSM` strings in SecMain, PlatformPei, AmdSevDxe and all Tcg2 modules | target strings, PCD slots 14/15 | - |
-| U12 | backport (adapted) | verified | CLANGDWARF HII resource sections: `11f62f4cc0`, `ecbc394365`, `c6f47e678f` (OBJCOPY_PATH, RC_PATH=llvm-objcopy, no CLANGGCC rule family); IA32/X64 only | upstream 2023-05-09, Rebecca Cran; LogoDxe `.rsrc` | `2e9a8194ae` |
-| G8 | gce | observed | `VirtioLib` `VirtioRingInit`: used-ring start computed as `ptr + ((Base - ptr) & 0xFFF)` instead of upstream `Base + ALIGN_VALUE(ptr - Base, 4K)`; makes the function ~10 bytes longer in every virtio driver | target code (VirtioRngDxe: only differing function) | - |
-| G9 | gce | verified | `OvmfPkg/SataControllerDxe` `IdeInitSetTiming`: program PIIX3/PIIX4 IDE timing registers (0x40/0x42 bit 15) instead of upstream's no-op | reconstructed from target | `900e19ac2f` |
-| F1 | build (FDF/DSC) | verified (layout) | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
-| F2 | scaffolding | applied | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
-| F3 | build (DSC) | verified | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
-| F4 | interim blobs | verified (FFS) | Binary INFs + FDF `.BINARY` rules for PvUefiPei, PvUefiRuntimeDxe, TrEEAcpi (GSetup until G20); files (and Csm16.bin) extracted from the image at build time, gitignored | `tools/extract-blobs.py` | `428255d1b9` |
-| B9 | build (BaseTools) | verified | Module's own `.lib` linked after its libraries in full-platform builds (the `-m` order) | target function order | `242dc94485` |
-| U9 | backport (adapted) | verified | `5a67a2efa7` SVSM Calling Area page (MEMFD 0x00F000, `SVSM_CAA` SEV metadata section) | upstream 2024-03-08, Tom Lendacky | `624998ec2a` |
-| U10 | backport (adapted) | verified (layout) | `f0ed194236` MEMFD: APIC page table at 0x010000, SEC/PEI temp RAM 0x011000/0xF000 | upstream 2024-05-02, Michael Roth | `62ef9bee2e` |
-| G7 | gce | applied (code shape) | `SecMapApicBaseUnencrypted`: hand-rolled 2MB->4K split instead of upstream's `PageTableMap()` | reconstructed | `1a9d3ed5d7` |
-| B10 | build (CryptoPkg) | verified | `CrtLibSupport.h`: `extern "C"` for C++, no `wchar_t` typedef in C++, `assert()` = `ASSERT()` | target strings + link | `75dbf3a448` |
-| B11 | build (crypto) | verified | `BoringSslLib` (BoringSSL submodule, SHA subset + public SHA API + `mem.cc`, C++ `-O0`) and `BaseCryptLibBoringSsl` (upstream hash code over it) | per-function match | `365961777e`, `356379f872` |
-| B12 | build (DSC) | verified | Tcg2Pei/Tcg2Dxe without `HashInstanceLibSm3` | target strings, function set | `5c7ef94751` |
-| B13 | build (CryptoPkg/DSC) | observed | `BaseCryptLib` PKCS#7/X.509/Authenticode = upstream sources delegating to `PvUefiLib`; `DxeImageVerificationLib` linked into SecurityStubDxe (Secure Boot libraries on) | target HLIL + function match | - |
-| G20 | gce | reconstructed (WIP) | GSetup: from-source `GooglePkg/Application/GSetup` replacing the F4 binary stand-in; UEFI app enrolling PK/KEK/db/dbx + MokList/MokListX and Boot####/BootOrder from `EFI\Google\GSetup` | reconstructed from target (names ours); GSetup session | `550a08fca5`, `a0bc8d210b` |
-| B8 | build (defines) | verified (layout) | `-D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE` (Makefile `DEFINES`) | target module set | n/a |
-| G5 | gce | observed | `VirtioNetDxe` entry-point override on fw_cfg `etc/networking` / `PcdNetworkSupport` (library has a UEFI_DRIVER depex) | target strings + depex | - |
-| G6 | gce | observed | `SecurityPkg/Tcg/TrEEAcpi`: Google TPM2 ACPI table driver (OEM ID `GOOGLE`), not in any upstream tag | target module | - |
-| U-z | backport | ruled-out | `aca75d3c08` CLANGDWARF common-page-size + `ClangBase.lds` COMMONPAGESIZE (all modules go 4K; target keeps 0x40 except runtime) | upstream 2024-12-06 | - |
-| U-w | backport | ruled-out | `b9cb18206a` virtio-net fw_cfg switch via upstream override lib (target uses Google's own, see G5) | upstream 2024-11-08 | - |
-| B6 | build | verified (see B11) | Crypto is **BoringSSL** (window `33d1049b1f`..`e88e506969`^, Feb-Apr 2025, `-O0`, C++) under upstream `BaseCryptLib` hash code; PKCS#7/X.509 via host (`PvUefiLib`) | target strings, assert lines, HLIL | - |
-| B5 | build | verified | Toolchain: LLVM 2026 trunk + NASM 3.x + iasl 20250807 (Dockerfile, `SNAP=`) | inferred from binary | n/a (build env) |
-| U2 | backport | observed | `6b256cef01` SP800-155 HOBs from fw_cfg | upstream 2024-06-04, Dionna Glaze | - |
-| U3 | backport | observed | `efaf8931bb` TdTcg2Dxe separator event in RTMRs | upstream 2024-08-06, Min M Xu | - |
-| B4 | build | superseded | FDF: `QemuVideoDxe` kept alongside CSM `BiosVideoDxe` (now part of F1) | module list | - |
-| U-x | backport | ruled-out | `68e37f4578` TdVmcall always outputs R11 | target keeps the `test rax` | - |
-| U-y | backport | ruled-out | `3c73532a8a`, `1d50544aa2` IoLib FIFO rework | no effect on the SEV IoLib variant | - |
-| R-x | revert | ruled-out | full revert of `7012cb73c4` | target still links `DxeCcProbeLib` (see G0) | - |
+**Security column:** *critical* = changes or hides what the firmware trusts (who decides what boots,
+what the host can see or change, unreviewable binaries); *review* = behaviour an auditor should read
+(confidential-computing detection, TDX/SEV interfaces, host-provided inputs, crypto implementation);
+*none* = affects only the bytes (toolchain, layout, line numbers, link order), needed for the hash match
+but not for the trust question. See README "Security findings" for the summary.
+
+| ID | Kind | Status | Security | Change | Origin | Commit |
+|---|---|---|---|---|---|---|
+| B1 | build | verified | none | No LTO: drop `-flto` from `DEBUG_CLANGDWARF_X64_{CC,DLINK}_FLAGS` | inferred from binary | `7a5a3c7923` |
+| B2 | build | verified | review | `PcdDebugPropertyMask` 0x2F -> 0x4F | target PCD data | `efacddaaab` |
+| B3 | build | applied (untracked file) | critical | `OvmfPkg/Csm/Csm16/Csm16.bin` extracted from target | target FFS | - |
+| G0 | gce | verified | review | `IoLibInternalTdx.c`: `IsTdxGuest()` back to cached `TdIsEnabled()` (pre-`7012cb73c4` body), CcProbeLib dependency kept | reconstructed; relates to upstream 2022-04-19, Min Xu | `f70c62e339` |
+| U1 | backport | verified | review | `07c49d5d40` TDVMCALL expose-regs mask 0xffec -> 0xffcc | upstream 2024-02-27, Ceping Sun | `684b2e8d9a` |
+| G1 | gce | verified | review | `PlatformDebugLibIoPort`: ASSERT report to host port 0x504, reset-on-assert bit 0x40 | reconstructed | `791430ce80`, `0fbf22e8ec` |
+| G2 | gce | verified | review | `TdVmcall.nasm`: second TDVMCALL entry point, mask 0xffffffcc | reconstructed | `b1e7dd6f52` |
+| G3 | gce | verified (line filler) | none | `SafeString.c`: +7 lines above `StrnLenS`, content unknown | reconstructed | `782eae3c1d` |
+| U4 | backport | verified | none | `a257988f59` CLANGDWARF `-Wl,-z,notext` | upstream 2023-04-03, Ard Biesheuvel | `713fe11ac3` |
+| U5 | backport (adapted) | applied | none | `9ccf8751a7` `push strict dword` -> `qword` for NASM 3, applied to `Xcode5ExceptionHandlerAsm.nasm` | upstream 2025-11-03, Gerd Hoffmann | `c6b82c342c` |
+| U6 | backport | applied | review | `9389b9a208` `TD_RETURN_DATA`: `NumVcpus` before `MaxVcpus` (spec order) | upstream 2024-06-26, Xiaoyao Li | `f8724fa6b9` |
+| G4 | gce | applied | review | `TdCall.nasm`: second TDCALL entry point with a fifth input in R9 | reconstructed | `dfd0c11439` |
+| B7 | build (DSC/DEC/INF) | verified | review | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19`, `be490a8970`, `591b705b0d` |
+| U11 | backport | parked (PCDs only) | review | Upstream SVSM series (`AmdSvsmLib`) and SVSM vTPM `e868ece3c7`: `AmdSvsmLib.c` and `SVSM` strings in SecMain, PlatformPei, AmdSevDxe and all Tcg2 modules | target strings, PCD slots 14/15 | - |
+| U12 | backport (adapted) | verified | none | CLANGDWARF HII resource sections: `11f62f4cc0`, `ecbc394365`, `c6f47e678f` (OBJCOPY_PATH, RC_PATH=llvm-objcopy, no CLANGGCC rule family); IA32/X64 only | upstream 2023-05-09, Rebecca Cran; LogoDxe `.rsrc` | `2e9a8194ae` |
+| G8 | gce | observed | none | `VirtioLib` `VirtioRingInit`: used-ring start computed as `ptr + ((Base - ptr) & 0xFFF)` instead of upstream `Base + ALIGN_VALUE(ptr - Base, 4K)`; makes the function ~10 bytes longer in every virtio driver | target code (VirtioRngDxe: only differing function) | - |
+| G9 | gce | verified | none | `OvmfPkg/SataControllerDxe` `IdeInitSetTiming`: program PIIX3/PIIX4 IDE timing registers (0x40/0x42 bit 15) instead of upstream's no-op | reconstructed from target | `900e19ac2f` |
+| G10 | gce | reconstructed (WIP) | review | CC detection: `ConfidentialComputingGuestHas` probes CPUID 0x8000001F + SEV_STATUS MSR instead of `PcdConfidentialComputingGuestAttr`; `MemEncryptTdxIsEnabled` = cached `TdIsEnabled()` | reconstructed from target | `faf1830cc2` |
+| G11 | gce | verified (functions) | review | `QemuFwCfgDxeLib` constructor: fw_cfg `etc/csm-boot`, `etc/disable-csm`, `goog/early-pci` into the B7 PCDs | reconstructed from target | `5e7405dda3` |
+| F1 | build (FDF/DSC) | verified (layout) | review | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
+| F2 | scaffolding | applied | none | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
+| F3 | build (DSC) | verified | none | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
+| F4 | interim blobs | verified (FFS) | critical | Binary INFs + FDF `.BINARY` rules for PvUefiPei, PvUefiRuntimeDxe, TrEEAcpi (GSetup until G20); files (and Csm16.bin) extracted from the image at build time, gitignored | `tools/extract-blobs.py` | `428255d1b9` |
+| B9 | build (BaseTools) | verified | none | Module's own `.lib` linked after its libraries in full-platform builds (the `-m` order) | target function order | `242dc94485` |
+| U9 | backport (adapted) | verified | review | `5a67a2efa7` SVSM Calling Area page (MEMFD 0x00F000, `SVSM_CAA` SEV metadata section) | upstream 2024-03-08, Tom Lendacky | `624998ec2a` |
+| U10 | backport (adapted) | verified (layout) | review | `f0ed194236` MEMFD: APIC page table at 0x010000, SEC/PEI temp RAM 0x011000/0xF000 | upstream 2024-05-02, Michael Roth | `62ef9bee2e` |
+| G7 | gce | applied (code shape) | review | `SecMapApicBaseUnencrypted`: hand-rolled 2MB->4K split instead of upstream's `PageTableMap()` | reconstructed | `1a9d3ed5d7` |
+| B10 | build (CryptoPkg) | verified | none | `CrtLibSupport.h`: `extern "C"` for C++, no `wchar_t` typedef in C++, `assert()` = `ASSERT()` | target strings + link | `75dbf3a448` |
+| B11 | build (crypto) | verified | review | `BoringSslLib` (BoringSSL submodule, SHA subset + public SHA API + `mem.cc`, C++ `-O0`) and `BaseCryptLibBoringSsl` (upstream hash code over it) | per-function match | `365961777e`, `356379f872` |
+| B12 | build (DSC) | verified | review | Tcg2Pei/Tcg2Dxe without `HashInstanceLibSm3` | target strings, function set | `5c7ef94751` |
+| B13 | build (CryptoPkg/DSC) | observed | critical | `BaseCryptLib` PKCS#7/X.509/Authenticode = upstream sources delegating to `PvUefiLib`; `DxeImageVerificationLib` linked into SecurityStubDxe (Secure Boot libraries on) | target HLIL + function match | - |
+| G20 | gce | reconstructed (WIP) | critical | GSetup: from-source `GooglePkg/Application/GSetup` replacing the F4 binary stand-in; UEFI app enrolling PK/KEK/db/dbx + MokList/MokListX and Boot####/BootOrder from `EFI\Google\GSetup` | reconstructed from target (names ours); GSetup session | `550a08fca5`, `a0bc8d210b` |
+| B8 | build (defines) | verified (layout) | review | `-D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE` (Makefile `DEFINES`) | target module set | n/a |
+| G5 | gce | observed | review | `VirtioNetDxe` entry-point override on fw_cfg `etc/networking` / `PcdNetworkSupport` (library has a UEFI_DRIVER depex) | target strings + depex | - |
+| G6 | gce | observed | review | `SecurityPkg/Tcg/TrEEAcpi`: Google TPM2 ACPI table driver (OEM ID `GOOGLE`), not in any upstream tag | target module | - |
+| U-z | backport | ruled-out | n/a | `aca75d3c08` CLANGDWARF common-page-size + `ClangBase.lds` COMMONPAGESIZE (all modules go 4K; target keeps 0x40 except runtime) | upstream 2024-12-06 | - |
+| U-w | backport | ruled-out | n/a | `b9cb18206a` virtio-net fw_cfg switch via upstream override lib (target uses Google's own, see G5) | upstream 2024-11-08 | - |
+| B6 | build | verified (see B11) | review | Crypto is **BoringSSL** (window `33d1049b1f`..`e88e506969`^, Feb-Apr 2025, `-O0`, C++) under upstream `BaseCryptLib` hash code; PKCS#7/X.509 via host (`PvUefiLib`) | target strings, assert lines, HLIL | - |
+| B5 | build | verified | none | Toolchain: LLVM 2026 trunk + NASM 3.x + iasl 20250807 (Dockerfile, `SNAP=`) | inferred from binary | n/a (build env) |
+| U2 | backport | observed | review | `6b256cef01` SP800-155 HOBs from fw_cfg | upstream 2024-06-04, Dionna Glaze | - |
+| U3 | backport | observed | review | `efaf8931bb` TdTcg2Dxe separator event in RTMRs | upstream 2024-08-06, Min M Xu | - |
+| B4 | build | superseded | n/a | FDF: `QemuVideoDxe` kept alongside CSM `BiosVideoDxe` (now part of F1) | module list | - |
+| U-x | backport | ruled-out | n/a | `68e37f4578` TdVmcall always outputs R11 | target keeps the `test rax` | - |
+| U-y | backport | ruled-out | n/a | `3c73532a8a`, `1d50544aa2` IoLib FIFO rework | no effect on the SEV IoLib variant | - |
+| R-x | revert | ruled-out | n/a | full revert of `7012cb73c4` | target still links `DxeCcProbeLib` (see G0) | - |
 
 ### B1 - no LTO
 - Evidence: with upstream `-Oz -flto` the module loses every `ASSERT_EFI_ERROR` in `AutoGen.c` and
@@ -546,6 +554,21 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   with bit 15 set. Matching details: a `PCI_TYPE00` (frame size), `Private->PciIo` re-read at each call,
   and `return EFI_ERROR (Status)` inside the loop (the image returns 1 there; a GCE bug). The comment
   line above the CR is ours (fills the line the image needs).
+
+### G10, G11 - fw_cfg library and CC detection (shared by ~10 modules)
+- Found as the common misses `QemuFwCfgInitialize`, `InternalQemuFwCfgDmaBytes`,
+  `ConfidentialComputingGuestHas`, `MemEncryptTdxIsEnabled`, `LibPcdGet64` in every module linking
+  `QemuFwCfgDxeLib` (QemuRamfbDxe, QemuKernelLoaderFsDxe, SmbiosDxe, SmbiosPlatformDxe, Ip4Dxe,
+  UefiPxeBcDxe, PciHostBridgeDxe, QemuFwCfgAcpiPlatform, Tcg2Dxe, BdsDxe, VirtioNetDxe).
+- G11: 28 lines added after the IOMMU check (block-scoped locals share one stack slot as in the image)
+  plus `#include <Library/PcdLib.h>` on a new line (the IOMMU ASSERT moves 108 -> 109). The library INF
+  does not list `PcdLib` (listing it changes BaseTools' link order away from the image's).
+- G10: `MemEncryptTdxIsEnabled` exact. `ConfidentialComputingGuestHas`: decode `(msr & 7) ? (SNP ?
+  0x102 : ES ? 0x101 : 0x100) : 0` exact; the image keeps the attribute in a register and stores it once,
+  ours stores 0 first (78%). `mCurrentAttr`/`mCurrentAttrRead` are non-static in the image.
+- QemuRamfbDxe: 26412 -> 2153 differing bytes. Remaining in all these modules: AutoGen.c line offsets
+  (more FixedAtBuild PCDs listed by linked libraries in GCE's tree; +18 = two such PCDs, possibly the
+  PvUefi pair) which shift every constructor ASSERT line in `ProcessLibraryConstructorList`.
 
 ### U2, U3 - observed backports
 - U2 evidence: string `opt/org.tianocode/sp800155evt/%d` (only upstream from 6b256cef01).

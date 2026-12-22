@@ -45,6 +45,65 @@ Globals: data_89f1a0 mRequest; data_89e190 fixed request PA (FixedPcdGet64 PcdOv
 0x1600000); data_8b4750 fixed request VA; data_89e188 mRequestSharedPA; (mRequestSharedVA nearby).
 data_89e198 = feature word (PortIO sizes).
 
+## LEAF HELPERS (decoded -- the base of the dependency tree)
+
+Transport (reg block 0xAD80+4*Reg):
+- PvUefiRead(reg)=IoRead32  sub_89c32d ; PvUefiWrite(reg,data)=IoWrite32 sub_89c2d9.
+Presence + feature negotiation (reg 3 = features, reg 4 = magic at port 0xAD90):
+- sub_89c398 PvUefiReadMagic   = IoRead32(0xAD90)        [reg 4]
+- sub_89c3bb PvUefiWriteMagic  = IoWrite32(0xAD90, x)    [reg 4]
+- sub_89c3ab PvUefiIsPresent   = (PvUefiReadMagic() == 0x1C2198CB)
+- sub_89c37a readFeatureCaps   = PvUefiRead(3) & 0xFFFF0000
+- sub_89c38a writeFeatureWord  = PvUefiWrite(mFeatures /*data_89e198*/, 3)
+- sub_89ca3f negotiateFeatures(x): caps=readFeatureCaps(); if (caps != mFeatures){ mFeatures=caps; writeFeatureWord(); } return x;
+- sub_89ca60 PvUefiMaxDataSize(): from mFeatures bits -> 0x1447c (bit17) / 0x447c (bit16) / 0x2f7c (else).
+  mFeatures (data_89e198) also sets Header.RequestSize in InitRequest: 0x145b0 (bit17) / 0x45b0 (else), only if bit16|bit17.
+Confidentiality (selects request placement):
+- sub_899622 SevEnabled = sub_89958c() & 1
+- sub_89c253 TdxEnabled = cached: if(!data_89e184){data_89e185=sub_899dd2(); data_89e184=1;} return data_89e185
+- sub_89ceec PvUefiIsConfidential = SevEnabled() || TdxEnabled()
+- sub_89cf0c PvUefiRequestInPlace  = !PvUefiIsConfidential()
+- sub_89cf2c PvUefiUsePortIoCall   = __pure, returns 0 (FALSE here; gate present but dead)
+- sub_89c241/sub_89c244 __pure return 0 (const-false trace gates in the variable fns)
+
+## STEP 1 DONE -- leaf helpers implemented + functionally correct (24-init-211)
+
+All Tier 0/1 leaves are in PvUefiLib.c and match the target's logic (verified via libobj):
+- PvUefiWrite/PvUefiRead (instruction-exact), PvUefiReadMagic/WriteMagic/IsPresent, PvUefiReadFeatures
+  (PvUefiRead(3)&0xFFFF0000), PvUefiWriteFeatures, PvUefiNegotiateFeatures, PvUefiMaxDataSize
+  (bit17?0x1447c : bit16?0x447c:0x2f7c), PvUefiTdxEnabled (cached TdIsEnabled), PvUefiIsConfidential
+  (MemEncryptSevIsEnabled() ? TRUE : PvUefiTdxEnabled()).
+- CORRECTED: sub_89cf0c PvUefiRequestInPlace = `!PvUefiIsConfidential() || PvUefiUsePortIoCall()`
+  (the earlier "!confidential" was a BN fold; disasm shows it calls BOTH). noinline keeps it a separate
+  call like the image.
+- INF now needs MemEncryptSevLib (Sev detection) + PcdLib; [Pcd] not [FixedPcd].
+PvUefiCall: LIVE logic now fully matches the target (subq $0x28 frame, in-place/fixed split, both ASSERTs
+503/504, PcdGet64 memory loads, poll loop, copy-back). The CSE residual (pushq %rbx) is GONE.
+
+*** OPEN (byte-only) -- UsePortIoCall constant-fold elides dead PortIO code ***
+sub_89cf2c PvUefiUsePortIoCall is literally `xorl eax,eax; ret` (returns FALSE) in the image, yet the
+image KEEPS the dead PortIO gate in PvUefiCall and the dead `|| UsePortIoCall()` in sub_89cf0c. My clang
+(same 24-init-211) IPSCCPs the constant FALSE and elides both dead paths -- noinline does NOT stop IPSCCP
+of the return value. Functionally identical (PortIO path never taken). Byte gap = the elided dead calls.
+Unresolved why Google's clang keeps them (not -fsemantic-interposition; same TU; literal return). Options
+for the final byte pass: force opacity (volatile read -- but then UsePortIoCall itself stops matching its
+xorl/ret), or find the real build knob. DEFERRED -- functional correctness is the bar for now.
+
+## STEP 2 DONE -- InitRequest INSTRUCTION-EXACT (sub_89ca84)
+
+PvUefiInitRequest(UINT32 Call): entry DEBUG (PVUEFI_CALL=%d) -> PvUefiNegotiateFeatures() ->
+if(mRequestPa==0) mRequestPa=&mRequest -> ZeroMem(&mRequest,sizeof) -> Header.Version=1, .Call=Call,
+.RequestSize=EFI_UNSUPPORTED -> size select -> DEBUG(RequestSize). Size select (now byte-exact):
+  RequestSize = sizeof(PVUEFI_REQUEST_V1);               // NOT a literal -> clang shares 0x145b0 with ZeroMem
+  if (Features & BIT17) { Header.RequestSize = RequestSize; }
+  else { RequestSize = 0x45b0; if (Features & BIT16) Header.RequestSize = RequestSize; }
+Two reusable techniques that turned ~90% -> instruction-exact:
+  (1) use sizeof(PVUEFI_REQUEST_V1) not the literal 0x145b0 -> constant-sharing/hoist matches the image;
+  (2) mirror Google's NESTED-IF structure (not a combined-mask `if (f & (BIT16|BIT17))`) -> clang emits the
+      btl $0x11/jb / btl $0x10/jae branch sequence instead of branchless and/shr/or.
+The transport SPINE is now done: PvUefiRead/Write (exact), InitRequest (exact), PvUefiCall (live logic
+exact; dead PortIO gate elided -- byte-only), all leaves functionally correct.
+
 ## BUILD-DIFF RESULTS (instruction-exact so far; byte-identity gated on final line layout)
 
 Loop: `make build MODULE=GooglePkg/Library/PvUefiLib/PvUefiLib.inf CLEAN=0` (PvUefiLib.inf is temporarily
