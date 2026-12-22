@@ -1,8 +1,11 @@
 # Reproduce GCE's OVMF build (edk2 fork). The edk2 tree (./edk2) is bind-mounted at the exact
 # workspace path Google built in, so every embedded path matches the target image.
 #
-#   make image                      build the toolchain image (several clang majors)
-#   make fetch-clang                fetch the pinned LLVM trunk snapshot (default SNAP)
+#   make image                      build the toolchain image (with the compiler-sweep toolchains)
+#   make image-ci                   the same without the sweep toolchains (enough for build/baseline)
+#   make fetch-clang                fetch the pinned LLVM trunk snapshot (default SNAP), checksum-verified
+#   make fetch-target               fetch the target image from Google's bucket, checked against SHA256SUMS
+#                                   (build and baseline fetch both automatically)
 #   make build [MODULE=MdeModulePkg/.../X.inf]   build OVMF.fd (or one module) with the pinned
 #                                   toolchain; extracts the no-source GCE blobs first (make blobs)
 #   make build CLANG_VER=17 SNAP=   build with a distro clang instead
@@ -31,6 +34,14 @@ MODULE     ?=
 # Pinned toolchain (PATCHES.md B5): LLVM trunk 2026-08-11, Chromium prebuilt.
 SNAP       ?= clang-llvmorg-24-init-3796-g20e97c4b-1
 CHROMIUM_CLANG := https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64
+# sha256 of the pinned snapshot's tarball; other snapshots (compiler sweeps) are fetched unchecked.
+CLANG_SHA256 := $(if $(filter clang-llvmorg-24-init-3796-g20e97c4b-1,$(SNAP)),6d49ea2de1c11912c8d170d852ceb771a7d7e5021a2b1ebd054f6617f24a114d)
+
+# Google's public transparency bucket (https, no auth). Objects are named by the SHA-384 the image
+# is endorsed under; we name them by role and checksum them against SHA256SUMS.
+BUCKET     := https://storage.googleapis.com/gce_tcb_integrity/ovmf_x64_csm
+OBJ_gce-ovmf-tdx-624ac419 := 624ac419f063f0d17a261e6ba512174cd174194ffd06e72531dce3514ec7e148aa876331b95dfa20cd4341004b280fb1
+OBJ_gce-ovmf-snp-3cf4e1fe := 3cf4e1feb18c4e7eca34e7e7c2fc15579cdb1c79cc3923214b6cbc3dc3c362b86d465386f33204794ed01aba3b34b3b3
 
 ifeq ($(SNAP),)
 OUT        := out/clang$(CLANG_VER)
@@ -39,7 +50,7 @@ CLANG_MNT  :=
 else
 OUT        := out/$(SNAP)
 CLANG_BIN  := /opt/clang/bin/
-CLANG_MNT  := -v $(CURDIR)/toolchains/$(SNAP):/opt/clang:ro
+CLANG_MNT  := --mount type=bind,src=$(CURDIR)/toolchains/$(SNAP),dst=/opt/clang,readonly
 endif
 
 NASM_ENV   := -e NASM_PREFIX=/opt/nasm/bin/ -e IASL_PREFIX=/opt/iasl/bin/
@@ -49,19 +60,31 @@ RUN = docker run --rm -u $(shell id -u):$(shell id -g) \
 	-e WORKSPACE=$(WS) -e CLANG_BIN=$(CLANG_BIN) -e HOME=/tmp $(NASM_ENV) \
 	-e SOURCE_DATE_EPOCH=1736499600 $(IMAGE)
 
-.PHONY: image basetools blobs genfv build baseline compare asmdiff fnmatch fetch-clang libobj shell clean
+.PHONY: image image-ci basetools blobs genfv build baseline compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
 
 image:
 	docker build -t $(IMAGE) .
 
-basetools:
+image-ci:
+	docker build --build-arg SWEEP_TOOLCHAINS=0 -t $(IMAGE) .
+
+fetch-target: $(TARGET_FD)
+
+images/%.fd:
+	mkdir -p images
+	test -n "$(OBJ_$*)" || { echo "no bucket object known for $*" >&2; exit 1; }
+	curl -sSfo $@.tmp $(BUCKET)/$(OBJ_$*).fd
+	echo "$$(awk '$$2 == "$@" {print $$1}' SHA256SUMS)  $@.tmp" | sha256sum -c -
+	mv $@.tmp $@
+
+basetools: $(if $(SNAP),fetch-clang)
 	$(RUN) make -C BaseTools -j$(shell nproc)
 
 # CLEAN=0 keeps Build/ and $(OUT) between runs (per-module builds that share libraries).
 CLEAN      ?= 1
 
 # Binary stand-ins for GCE modules without source, taken from the published image (PATCHES.md F4).
-blobs:
+blobs: $(TARGET_FD)
 	python3 -I tools/extract-blobs.py $(TARGET_FD) edk2 >/dev/null
 
 build: basetools blobs
@@ -79,8 +102,8 @@ asmdiff:
 	mkdir -p $(OUT)/diff/tgt
 	python3 -I tools/extract-modules.py $(TARGET_FD) $(OUT)/diff/tgt $(MOD) >/dev/null
 	docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR)/$(OUT):/o $(IMAGE) bash -c '\
-		/usr/lib/llvm-20/bin/llvm-objdump -d --no-show-raw-insn /o/diff/tgt/$(MOD).efi > /o/diff/$(MOD).tgt.s && \
-		/usr/lib/llvm-20/bin/llvm-objdump -d --no-show-raw-insn /o/$(MOD).efi > /o/diff/$(MOD).built.s'
+		llvm-objdump -d --no-show-raw-insn /o/diff/tgt/$(MOD).efi > /o/diff/$(MOD).tgt.s && \
+		llvm-objdump -d --no-show-raw-insn /o/$(MOD).efi > /o/diff/$(MOD).built.s'
 	python3 -I tools/asmdiff.py $(OUT)/diff/$(MOD).tgt.s $(OUT)/diff/$(MOD).built.s > $(OUT)/diff/$(MOD).diff
 	head -1 $(OUT)/diff/$(MOD).diff
 
@@ -90,15 +113,17 @@ fnmatch: asmdiff
 
 fetch-clang:
 	test -n "$(SNAP)"
-	test -d toolchains/$(SNAP) || { mkdir -p toolchains/$(SNAP).tmp && \
-		curl -sSf $(CHROMIUM_CLANG)/$(SNAP).tar.xz | tar -xJ -C toolchains/$(SNAP).tmp && \
+	test -d toolchains/$(SNAP)/bin || { mkdir -p toolchains/$(SNAP).tmp && \
+		curl -sSfo toolchains/$(SNAP).tar.xz $(CHROMIUM_CLANG)/$(SNAP).tar.xz && \
+		{ test -z "$(CLANG_SHA256)" || echo "$(CLANG_SHA256)  toolchains/$(SNAP).tar.xz" | sha256sum -c -; } && \
+		tar -xJf toolchains/$(SNAP).tar.xz -C toolchains/$(SNAP).tmp && \
 		mv toolchains/$(SNAP).tmp toolchains/$(SNAP); }
 	ls toolchains/$(SNAP)/bin
 
 libobj:
 	$(RUN) bash -c '. ./edksetup.sh BaseTools >/dev/null && \
 		cd Build/OvmfX64/DEBUG_CLANGDWARF/X64/$(LIB) && make -s -f GNUmakefile tbuild >/dev/null && \
-		/usr/lib/llvm-20/bin/llvm-objdump -d --no-show-raw-insn --disassemble-symbols=$(FUNC) OUTPUT/$(OBJ).obj' | sed -n '/<$(FUNC)>:/,$$p'
+		llvm-objdump -d --no-show-raw-insn --disassemble-symbols=$(FUNC) OUTPUT/$(OBJ).obj' | sed -n '/<$(FUNC)>:/,$$p'
 
 # Exact-image baseline (see header). The blob list is the remaining from-source work.
 baseline: build

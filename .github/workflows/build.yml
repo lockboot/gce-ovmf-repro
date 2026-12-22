@@ -1,0 +1,43 @@
+name: build
+
+# Builds GCE's OVMF from source (edk2 submodule, pinned toolchain), then checks the exact-hash
+# baseline against Google's published image. Google's image is downloaded from its public bucket
+# at build time and checked against SHA256SUMS; it is never committed or published as an artifact.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build image (no sweep toolchains)
+        run: make image-ci
+
+      - name: Build from source, then exact-hash baseline
+        run: make baseline
+
+      - name: Per-module comparison
+        if: always()
+        run: make compare | tee "out/compare.txt"
+
+      - name: Upload from-source image and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ovmf-from-source
+          # OVMF.fd is our from-source build. OVMF-baseline.fd is deliberately not uploaded: it is
+          # byte-for-byte Google's image.
+          path: |
+            out/*/OVMF.fd
+            out/*/baseline-blobs.txt
+            out/compare.txt
+          if-no-files-found: warn

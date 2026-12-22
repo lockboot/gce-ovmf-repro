@@ -16,6 +16,22 @@ Binaries extracted from the published image are an acceptable interim stand-in f
 reconstructed (so the full image can be assembled and checked), but each one is a gap to close, not
 an end state. Progress and evidence: `PATCHES.md`.
 
+## Build
+
+Needs Docker, make, curl and python3. Everything else is pinned and checksum-verified: the clang
+snapshot (Chromium LLVM trunk build), NASM, iasl, and Google's published image (downloaded from its
+public bucket at build time, never committed).
+
+    git clone --recurse-submodules https://github.com/lockboot/gce-ovmf-repro
+    cd gce-ovmf-repro
+    make image-ci      # build environment (`make image` adds the compiler-sweep toolchains)
+    make baseline      # from-source build -> out/<toolchain>/OVMF.fd, then the exact-hash check
+    make compare       # per-module comparison against Google's image
+
+CI (`.github/workflows/build.yml`) runs the same steps and publishes the from-source `OVMF.fd`
+and the reports. Our own build is reproducible: two independent checkouts give the same
+`OVMF.fd` (sha256 `e55f9314...cefa8198` at `gce-tdx-624ac419/baseline-2026-12-22`).
+
 ## Progress
 
 As of 2026-12-22, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`). Details and

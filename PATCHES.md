@@ -495,6 +495,10 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 - Chromium snapshots: `https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64/<name>.tar.xz`
   (list via the GCS JSON API on bucket `chromium-browser-clang`). They contain clang, lld and llvm-ar
   but not llvm-objdump (the Makefile uses the image's llvm-20 objdump for disassembly).
+- Reconstruction technique (from G20): Google's module-local helpers are external, non-static
+  `EFIAPI` functions. Writing them that way (rather than `static`) stops clang's IPSCCP from
+  pruning branches and makes it emit functions in definition order, which matches the target's
+  layout; `static` gives call-graph order (entry point first). Apply to all reconstructed modules.
 - PE timestamp and checksum are zero in the target, so `SOURCE_DATE_EPOCH` does not reach the bytes.
 - `__FILE__` is mostly the basename (`__FILE_NAME__` under clang); only `SafeString.c` embeds the full
   `/build/work/<hash>/...` path (from `SAFE_STRING_CONSTRAINT_CHECK`).
@@ -583,5 +587,8 @@ Full-platform build (`make build`, toolchain and switches as pinned; `GCE_BLOBS=
 - `tools/ffscompare.py`: whole-image metric, every FFS file's bytes matched by FV and GUID.
 - `tools/pcddb.py`: decode the PEI/DXE dynamic-PCD databases (named from a build's AutoGen.h).
 - `tools/extract-blobs.py` (`make blobs`): extract the no-source GCE modules and Csm16 from the image.
+- `make fetch-target` / `make fetch-clang`: Google's image from its bucket and the pinned clang snapshot,
+  checksum-verified (run automatically by `make build`).
+- `make image-ci`: build environment without the compiler-sweep toolchains (CI).
 - `make baseline`: exact-hash baseline (see above), via `tools/baseline-build.py`,
   `tools/baseline-override.py` and `tools/hashcheck.py`.
