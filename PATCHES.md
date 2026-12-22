@@ -57,7 +57,8 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 | U5 | backport (adapted) | applied | `9ccf8751a7` `push strict dword` -> `qword` for NASM 3, applied to `Xcode5ExceptionHandlerAsm.nasm` | upstream 2025-11-03, Gerd Hoffmann | `c6b82c342c` |
 | U6 | backport | applied | `9389b9a208` `TD_RETURN_DATA`: `NumVcpus` before `MaxVcpus` (spec order) | upstream 2024-06-26, Xiaoyao Li | `f8724fa6b9` |
 | G4 | gce | applied | `TdCall.nasm`: second TDCALL entry point with a fifth input in R9 | reconstructed | `dfd0c11439` |
-| B7 | build | observed | DSC: dynamic PCD set differs (token numbers shifted, e.g. +7 at `PcdOvmfHostBridgePciDevId`) | target code | - |
+| B7 | build (DSC/DEC/INF) | verified | Dynamic PCD set as in the image: both PCD databases byte-identical. Changed defaults, PCDs made dynamic, SVSM vTPM PCDs (U11 interim), GCE-only PCDs (names ours) listed in their consumers' INFs | PCD databases + consumer code (`tools/pcdslots.py`, `tools/pcdusers.py`) | `1c9fe98c19` |
+| U11 | backport | observed (PCDs only so far) | Upstream SVSM series (`AmdSvsmLib`) and SVSM vTPM `e868ece3c7`: `AmdSvsmLib.c` and `SVSM` strings in SecMain, PlatformPei, AmdSevDxe and all Tcg2 modules | target strings, PCD slots 14/15 | - |
 | F1 | build (FDF/DSC) | verified (layout) | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -70,7 +71,7 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
 | B11 | build (crypto) | verified | `BoringSslLib` (BoringSSL submodule, SHA subset + public SHA API + `mem.cc`, C++ `-O0`) and `BaseCryptLibBoringSsl` (upstream hash code over it) | per-function match | `365961777e`, `356379f872` |
 | B12 | build (DSC) | verified | Tcg2Pei/Tcg2Dxe without `HashInstanceLibSm3` | target strings, function set | `5c7ef94751` |
 | B13 | build (CryptoPkg/DSC) | observed | `BaseCryptLib` PKCS#7/X.509/Authenticode = upstream sources delegating to `PvUefiLib`; `DxeImageVerificationLib` linked into SecurityStubDxe (Secure Boot libraries on) | target HLIL + function match | - |
-| G20 | gce | reconstructed (WIP) | GSetup: from-source `GooglePkg/Application/GSetup` replacing the F4 binary stand-in; UEFI app enrolling PK/KEK/db/dbx + MokList/MokListX and Boot####/BootOrder from `EFI\Google\GSetup` | reconstructed from target (names ours); GSetup session | `550a08fca5` |
+| G20 | gce | reconstructed (WIP) | GSetup: from-source `GooglePkg/Application/GSetup` replacing the F4 binary stand-in; UEFI app enrolling PK/KEK/db/dbx + MokList/MokListX and Boot####/BootOrder from `EFI\Google\GSetup` | reconstructed from target (names ours); GSetup session | `550a08fca5`, `a0bc8d210b` |
 | B8 | build (defines) | verified (layout) | `-D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE` (Makefile `DEFINES`) | target module set | n/a |
 | G5 | gce | observed | `VirtioNetDxe` entry-point override on fw_cfg `etc/networking` / `PcdNetworkSupport` (library has a UEFI_DRIVER depex) | target strings + depex | - |
 | G6 | gce | observed | `SecurityPkg/Tcg/TrEEAcpi`: Google TPM2 ACPI table driver (OEM ID `GOOGLE`), not in any upstream tag | target module | - |
@@ -236,27 +237,41 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   because a nasm object's `.text` is one section); callers elsewhere will name it. Our name `TdCallGce`.
 - Status: applied; matches in Metronome.
 
-### B7 - dynamic PCD set (token numbers, extra PCDs, changed defaults)
-- Evidence: modules whose only difference is a dynamic PCD token number (Metronome: 0x1a vs 0x13 in
-  `InitializeConfigAccessMethod`). Decoded both PCD databases (`tools/pcddb.py`, names for ours from
-  the build's AutoGen.h) and aligned them (target PEI 38 tokens / DXE 35; ours 30 / 28). edk2 orders
-  tokens by token-space GUID name, then PCD name, so each extra token's name is bracketed
-  alphabetically by its neighbours; the image carries no PCD names.
-- Default values Google changed (direct DSC edits, to apply):
-  `PcdVideoHorizontalResolution`/`PcdVideoVerticalResolution` 1920x1080 (upstream 1280x800);
-  `PcdPciMmio64Size` default 0x20000000000 (upstream 0x800000000); TPM group: a U32 0x7 where upstream
-  has `PcdTpm2HashMask` 0x1f, plus three U8 = 1 (to resolve; the quick aligner drops STRING tokens).
-- Extra tokens (type, default, alphabetical slot):
-  - PEI, MdeModulePkg space: 2x U64 between `PcdAcpiS3Enable` and `PcdEmuVariableNvStoreReserved`.
-  - PEI, SecurityPkg space: U64 and U8=0xff after `PcdOptionRomImageVerificationPolicy`, before
-    `PcdTcg2HashAlgorithmBitmap`.
-  - PEI, OvmfPkg space: a BOOL near `PcdPciMmio64Base`/`Size`.
-  - DXE, MdeModulePkg: BOOL and BOOL=TRUE between `PcdConOutRow` and `PcdFlashNvStorageFtwSpareBase`;
-    U32 and BOOL between `PcdFlashNvStorageVariableBase64` and `PcdS3BootScriptTablePrivateDataPtr`;
-    BOOL=TRUE x2 between `PcdSmbiosDocRev` and `PcdSmbiosVersion`.
-  - DXE, OvmfPkg: BOOL between `PcdQemuSmbiosValidated` and `PcdVideoResolutionSource`.
-  - Upstream's `PcdTpm2AcpiTableRev` (HII) is not dynamic in GCE's DSC.
-  Names come from the consumers as they are reverse-engineered (e.g. `PcdNetworkSupport`, G5).
+### B7 - dynamic PCD set (applied: both PCD databases identical)
+- Method: edk2 numbers dynamic PCDs by sorting `<TokenSpaceGuidCName>.<TokenCName>`
+  (PlatformAutoGen `SortDynamicPcd`), DynamicEx last. `tools/pcdslots.py` aligns the target's
+  databases with ours (named from AutoGen.h) and, for every extra token, lists the DEC-declared PCDs
+  whose name sorts into its slot with the right type and default. `tools/pcdusers.py` finds, in the
+  target's code, the modules that read or write each token (`pushq $TOKEN; popq %rcx; callq W` under
+  `-Oz`, with W a PcdLib wrapper ending in `jmpq *OFF(%rax)`; OFF gives Get8/16/32/64/Bool/Set...).
+  A PCD only enters the database if some module's INF lists it, so each is listed in the INF of a
+  module the target shows consuming it (in the right phase: PEI if any PEIM uses it).
+- Defaults changed: `PcdVideoHorizontalResolution`/`VerticalResolution` 1920x1080 (upstream
+  1280x800); `PcdPciMmio64Size` 0x20000000000 (upstream 0 with CSM); `PcdTpm2HashMask` 0x7 (DEC 0x1f).
+- Made dynamic (upstream PCDs): `PcdTpm2InitializationPolicy`, `PcdTpm2ScrtmPolicy`,
+  `PcdTpm2SelfTestPolicy` (PEI 18-20, read by Tcg2Pei); `PcdPciDisableBusEnumeration` (DXE 49, read
+  by PciBusDxe and QemuFwCfgAcpiPlatform).
+- SVSM vTPM (PEI 14 U64, 15 U8=0xFF, read/written by the Tcg2 modules): `PcdSvsmVTpmBufferPtr`,
+  `PcdSvsmVTpmPresence` from upstream `e868ece3c7` (DEC hunk only; listed in Tpm2DeviceLibDTpm.inf
+  until the U11 backport brings the real consumers).
+- GCE-only PCDs. Names and DEC token values are ours, chosen to sort into the image's slots (the
+  image has no names); the consumers' code comes with each module's reconstruction:
+
+  | Slot | Type, default | Evidence in the target | Our name (DEC), listed in |
+  |---|---|---|---|
+  | PEI 6, 7 | U64, 0 | DxeIpl reads them with `PcdGhcbBase`/`Size` and passes all four to the page-table builder | `PcdPvUefiSharedBufferBase`/`Size` (MdeModulePkg), DxeIpl.inf |
+  | PEI 32 | BOOL, FALSE | written by PciHostBridgeDxe, read by QemuFwCfgAcpiPlatform; in the PEI database | `PcdPciMmio64GoogFlag` (OvmfPkg), PlatformPei.inf |
+  | DXE 41 | BOOL, FALSE | GCE `QemuFwCfgDxe.c` constructor: fw_cfg `etc/csm-boot` (1 byte); read by BdsDxe, UiApp | `PcdCsmBoot` (MdeModulePkg), QemuFwCfgDxeLib.inf |
+  | DXE 42 | BOOL, TRUE | same constructor: fw_cfg `etc/disable-csm` (logs "etc/disable-csm : %d") | `PcdCsmEnable` (MdeModulePkg), QemuFwCfgDxeLib.inf |
+  | DXE 48 | U32, 0 | same constructor: fw_cfg `goog/early-pci`; read by PciBusDxe | `PcdGoogEarlyPci` (MdeModulePkg), QemuFwCfgDxeLib.inf, PciBusDxe.inf |
+  | DXE 55, 56 | BOOL, TRUE | SmbiosPlatformDxe clears both, then sets them while installing tables; SmbiosDxe branches on them | `PcdSmbiosGoogFlag1`/`2` (MdeModulePkg), SmbiosPlatformDxe.inf |
+  | DXE 70 | BOOL, FALSE | VirtioNetDxe reads and writes it (G5) | `PcdNetworkSupport` (OvmfPkg), VirtioNet.inf |
+
+  The constructor writes 41/42/48 once in every module that links `QemuFwCfgDxeLib` (BdsDxe, Ip4Dxe,
+  PciHostBridgeDxe, QemuFwCfgAcpiPlatform, QemuKernelLoaderFsDxe, QemuRamfbDxe, SmbiosDxe,
+  SmbiosPlatformDxe, Tcg2Dxe, UefiPxeBcDxe, VirtioNetDxe), so the library is GCE-patched (new ledger
+  entry when reconstructed).
+- Result: PE-identical modules 29 -> 41, FFS-identical 36 -> 47, baseline blob count 87 -> 75.
 
 ### F1 - FD/FV layout (FDF and the DSC parts it needs)
 - Method: `tools/fdlayout.py` dumps every FV, FFS file (GUID, type, attributes, size, UI) and section
@@ -457,11 +472,12 @@ after 202302; CSM (removed upstream in 202402) is still present. Google's own st
   `Boot` descriptor file; delete Boot0064; reboot. Exits SECURITY_VIOLATION if PK is already set.
 - Files: `GooglePkg/Application/GSetup/{GSetup.inf,GSetup.c}`; `OvmfPkgX64.dsc` [Components] and
   `OvmfPkgX64.fdf`, both unconditional (no longer under `GCE_BLOBS`).
-- Status: WIP. 109/131 functions byte-exact (`make asmdiff MOD=GSetup`: target 7462 insns, built 7342);
-  all library code matches. Remaining: clang inlines the single-caller static helpers that the target
-  keeps out of line. `-fno-inline` in the INF's [BuildOptions] is a **temporary crutch** (not in
-  Google's INF: with it, clang emits call-graph order, UefiMain first, where the target has definition
-  order, UefiMain last). Decode and hypotheses: `work/gsetup/RECON.md`.
+- Status: WIP, near. `a0bc8d210b` splits GSetup into one .c per function with external `EFIAPI`
+  helpers ([Sources] in the target's .text order), dropping the `-fno-inline` crutch: function layout
+  matches the target and 9/15 application functions are byte-identical (`make asmdiff MOD=GSetup`:
+  target 7462 insns, built 7427, 6346 matching). Remaining differences are optimizer decisions
+  (constant hoisting of EFI error codes, register allocation, cold-block placement). Playbook:
+  `tools/reconstruct-module.md`, per-function diff `tools/fndiff.sh`, decode `tools/gsetup-recon.md`.
 - GSetup removed from `tools/extract-blobs.py`; tracked in `baseline-blobs.txt` until IDENTICAL.
 
 ### U2, U3 - observed backports
@@ -538,8 +554,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-22): **IDENTICAL; 87 modules from the target's sections** (86 at first; GSetup joined
-when G20 replaced its binary INF with source). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-22): **IDENTICAL; 75 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
@@ -586,6 +602,8 @@ Full-platform build (`make build`, toolchain and switches as pinned; `GCE_BLOBS=
 - `tools/fdlayout.py`: FV / FFS / section tree of an image (diff target vs built to reconstruct the FDF).
 - `tools/ffscompare.py`: whole-image metric, every FFS file's bytes matched by FV and GUID.
 - `tools/pcddb.py`: decode the PEI/DXE dynamic-PCD databases (named from a build's AutoGen.h).
+- `tools/pcdslots.py`: align target and built PCD databases; candidate names for each extra token.
+- `tools/pcdusers.py`: which target modules read/write which dynamic PCD token (from disassembly).
 - `tools/extract-blobs.py` (`make blobs`): extract the no-source GCE modules and Csm16 from the image.
 - `make fetch-target` / `make fetch-clang`: Google's image from its bucket and the pinned clang snapshot,
   checksum-verified (run automatically by `make build`).
