@@ -76,6 +76,8 @@ but not for the trust question. See README "Security findings" for the summary.
 | G13 | gce | verified | none | VirtioScsiDxe accepts MaxChannel 0 or 1 (upstream: 0 only) | reconstructed from target | `420721f0af` |
 | G14 | gce | verified | review | PciHotPlugInitDxe takes resource-reservation hints from Google (vendor 0x1AE0) PCI bridges as well as Red Hat ones | reconstructed from target | `d1488a13fa` |
 | G15 | gce | verified | review | SmbiosPlatformDxe: SMBIOS tables from fw_cfg `etc/smbios/smbios-tables-uefi` (fallback `smbios-tables`), no PcdQemuSmbiosValidated gate; last-structure/done flags for SmbiosDxe | reconstructed from target | `bae73b0610` |
+| G16 | gce | observed | critical | TdxDxe: ~275 added lines in TdxDxe.c: fetches a TD quote from the VMM at boot (TDREPORT + GetQuote TDVMCALL via a shared buffer), enables TDX reduced-#VE mode and topology enumeration (TDCS_FIELD_CTL / TD features0), checks the VMM's x2APIC ID setup | target strings + ASSERT lines; none of it upstream | - |
+| G17 | gce | observed | review | NvmExpressDxe: `Supported` refuses Google NVMe controllers (vendor 0x1AE0) marked non-boot by a vendor-specific PCI capability (ID 9, dword+4 >= 5, dword+8 bit 0): " == Skipping NVMe disk that is not a boot disk" | target code + strings; not upstream | - |
 | F1 | build (FDF/DSC) | verified (layout) | review | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | none | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
 | F3 | build (DSC) | verified | none | DXE_RUNTIME_DRIVER linked with 4K max page size | target PE alignment | `f44380f050` |
@@ -692,6 +694,30 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | VirtioScsiDxe | accepts devices reporting MaxChannel 1 (driver still uses channel 0 only) | GCE | none | G13 |
 | PciHotPlugInitDxe | IO-window changes; reservation hints also from Google (0x1AE0) bridges | upstream 2023 + GCE | review | U14, G14 |
 | SmbiosPlatformDxe | SMBIOS tables from GCE fw_cfg file `etc/smbios/smbios-tables-uefi`; upstream's validation gate removed; flags to SmbiosDxe | GCE | review | G15 |
+
+Open (found, not yet reproduced):
+- TdxDxe (G16): every TdxDxe.c ASSERT after line 112 is 275 lines later in the image (upstream's TdxDxe.c
+  is unchanged in those lines up to 2026). Added code, from its strings: "Attempting to get TD quote from
+  VMM", TdReport/TdQuote buffers made shared, "Failed to complete TD GetQuote call", "Reduced VE support
+  enabled", "TD guest topology enumeration support enabled", "VMM did not configure X2APIC_IDs properly",
+  reads of TDCS_FIELD_CTL and TD features0. Not in upstream edk2 at all. Security: critical (the firmware
+  obtains an attestation quote through the host and changes the TD's #VE behaviour). Upstream's
+  MapGPA-retry change (`212cf07aaa`, `8a41004643`) is NOT in the image (its debug strings are absent).
+- ConPlatformDxe, DriverHealthManagerDxe, UiApp (and BdsDxe): the image has 2 more library
+  constructors, DxePciLibI440FxQ35's (`InitializeConfigAccessMethod`, Q35 host-bridge check) and
+  `AcpiTimerLibConstructor`, i.e. these modules link TimerLib -> PciLib. The library they share that
+  could list TimerLib is UefiBootManagerLib (adding it reproduces the 11 constructors). Constructor and
+  link order still differ, and AutoGen.c is still 117 lines longer: GCE's UefiBootManagerLib (or what it
+  pulls in) lists many more PCDs. Points at a modified boot-manager library; BdsDxe has 79 differing
+  functions. Security: review (boot policy code).
+- NvmExpressDxe (G17): after the NVMe class-code check, `Supported` reads the PCI header; for vendor
+  0x1AE0 with a capability list it walks the capabilities, and if a vendor-specific one (ID 9) has dword
+  +4 >= 5 and bit 0 of dword +8 set, logs " == Skipping NVMe disk that is not a boot disk" (DEBUG_BLKIO)
+  and returns EFI_UNSUPPORTED. The host thereby decides which NVMe disks the firmware will drive. 96
+  added lines before line 1110; Start/Stop/DriverEntry also differ. Security: review (boot-device policy
+  set by the host).
+- VirtioNetDxe, PlatformDxe: extra constructors attributable only to the modules themselves (G5 and a
+  GCE PlatformDxe).
 
 Problems encountered (method notes):
 - Line numbers are bytes: every ASSERT carries `__LINE__`, so a reconstruction must also match line

@@ -284,6 +284,19 @@ line in []):
   9. gBS->InstallMultipleProtocolInterfaces(&Handle, &{81D1675C-86F6-48DF-BD95-9A6E4F0925C3} [data_4075cc],
      &Interface [data_409008], NULL) [0xe2] -- GCE protocol #2 WITH interface.
   return Status.
+Module internals (COMPLETE decode):
+  sub_405833 = ReadyToBoot handler -> PvUefiSetMode(3).  sub_40583b = ExitBootServices -> PvUefiSetMode(5).
+  Proto#1 {CD3D0A05-9E24-437C-A891-1EE053DB7638} interface data_409000 = { EFI_STATUS (EFIAPI *Fn)(This,
+    CHAR16 *Name, EFI_GUID *Guid) = sub_405843 }; sub_405843(This,Name,Guid) -> PvUefiRegisterLockedVariable
+    (tailcall sub_405426). = a GCE "variable lock" protocol with one method.
+  Proto#2 {81D1675C-86F6-48DF-BD95-9A6E4F0925C3} interface data_409008 = { UINT64 Revision=0x00010000;
+    VOID *Fn = sub_40565d }.  (decode sub_40565d when writing it.)
+  sub_40575d(Fn): register-once; if data_41f6a8!=0 return EFI_ALREADY_STARTED (0x8000000000000014);
+    else sub_4057b8(); data_41f6a8=Fn; zero the data_41f6b0..c8 state block. Called with sub_404e73.
+  sub_4057b8(): CreateEventEx(0x200,0x10, sub_4057f8, NULL, &gEfiEventVirtualAddressChangeGuid[data_40754c],
+    &Event[data_41f6d0]) -> sub_4057f8 is the REAL SVAM pointer-conversion handler.
+  sub_404d3e = PvUefiKernelPageTablesEnabled (DEBUG-only in HLIL; j_sub_404d3e thunk used at entry step 7).
+  sub_405e28 = module lib-constructor wrapper (ProcessLibraryConstructorList, AutoGen.c asserts).
 TODO to build it: (a) the 2 GCE protocol GUIDs (CD3D0A05.. and 81D1675C..) -> GooglePkg.dec [Protocols]
 + their interface structs (data_409000/data_409008 contents); (b) handlers sub_40583b (ExitBootServices),
 j_sub_404d3e/sub_404d3e (SVAM; note sub_404d3e also carries the "PvUefiKernelPageTablesEnabled" DEBUG --

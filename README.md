@@ -51,6 +51,10 @@ Critical:
   crosses it.
 - **GSetup** (G20; reconstructed, not yet byte-identical): enrolls PK, KEK, db, dbx, MokList and
   MokListX from files under `EFI\Google\GSetup` on a disk, and sets up boot entries, when PK is not set.
+- **TdxDxe adds TDX features not in upstream** (G16; observed): at boot the firmware requests a TD quote
+  from the VMM (TDREPORT, then GetQuote through a shared buffer), enables TDX reduced-#VE mode and topology
+  enumeration, and checks the VMM's x2APIC ID configuration. About 275 lines of Google code in the TDX
+  DXE driver; what the quote is used for is not yet reconstructed.
 - **Unreviewable binaries in the measured image** (B3, F4): the CSM (SeaBIOS) blob, and until they are
   rebuilt, PvUefiPei, PvUefiRuntimeDxe and TrEEAcpi.
 
@@ -58,6 +62,8 @@ Review:
 - **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
   `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
   plus `etc/networking` for virtio-net (G5).
+- **Host decides which NVMe disks the firmware uses** (G17; observed): Google NVMe controllers marked
+  "not a boot disk" in a vendor-specific PCI capability are skipped by the NVMe driver.
 - **Confidential-computing detection** (G0, G10 verified): TDX detection uses a cached
   `TdIsEnabled()`, and the SEV attribute is probed from CPUID 0x8000001F and the SEV_STATUS MSR instead
   of the platform PCD.
