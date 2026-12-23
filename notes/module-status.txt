@@ -25,7 +25,7 @@ TdxDxe                  functional  G16 revs 1-2 (SetMem64/SetMem32 buffer zeroi
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; image Tcg2Dxe does not reach the fw_cfg DMA path (no MemEncryptTdxIsEnabled), ours does: a Tcg2Dxe-specific fw_cfg call or instance difference (open)
 PlatformDxe             functional  G32; own functions exact
-PvUefiRuntimeDxe        remaining   image always arms a VirtualAddressChange event that runs PvUefiRuntimeCommit + converts state at SetVirtualAddressMap; ours only arms one lazily on registration and without Commit (lane2)
+PvUefiRuntimeDxe        functional  G23; protocols and ReadyToBoot/ExitBootServices events as in the image; SVAM conversion is register-gated in both; image also arms a DEBUG-only VirtualAddressChange event (byte item, lane2)
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
 CpuDxe@6490F1C5         functional  single-processor copy; G51-G53; real AmdSvsmLib as in the image (G47 rev 3)
 
