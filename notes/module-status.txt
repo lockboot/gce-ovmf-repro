@@ -7,7 +7,7 @@
 #   parked      the missing source is the upstream SEV-SNP/SVSM series, carried as Google's bytes (TDX focus)
 # Maintained by the integrator.
 
-BdsDxe                  functional  G24 revs 1-4, G38, G39; 646 exact; residue own-code regalloc + PvUefiLib bytes (lane3 byte pass)
+BdsDxe                  functional  G24 revs 1-4, G38, G39; 646 exact; residue own-code regalloc + PvUefiLib bytes (lane3 byte pass); CSV boot selection checked against the image, no behaviour difference (lane4)
 ConPlatformDxe          functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 DriverHealthManagerDxe  functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 Shell                   functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
