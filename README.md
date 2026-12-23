@@ -81,8 +81,10 @@ Review:
 - **Missing upstream security fixes** (U-v): the image has the January 2024 PixieFail fixes
   (CVE-2023-45234/45235) but not the May 2024 ones, CVE-2023-45236 (predictable TCP initial sequence
   numbers) and CVE-2023-45237 (weak network PRNG); the network stack is little used at boot.
-  Also absent: the 2024 GHCI fix `a1a6da80aa` (the CPUID TDVMCALL still exposes RBP to the VMM on a TD,
-  U-v2) and `fecf55a66a` (SEV-ES/SNP #VC still lets the host emulate the local APIC page, U52-v).
+  Also absent: `fecf55a66a` (SEV-ES/SNP #VC still lets the host emulate the local APIC page, U52-v).
+  Present: both 2024 GHCI register-exposure fixes (`07c49d5d40`, `a1a6da80aa`, U42), so no TDVMCALL
+  path exposes RBP to the VMM (an earlier version of this README said the CPUID path did; that was
+  our build, not the image).
   Present, though missing from edk2-stable202302: `c212fec9cf` (U41), without which the SEV-SNP SEC
   pre-validation check never terminates a non-VMPL0 guest that has no SVSM. A plain
   stable202302 build of this firmware would carry that bug; GCE's image does not.
