@@ -136,22 +136,48 @@ telemetry fires at LOAD time; it is a host report, not a TPM measurement, and is
 gated by Tcg2Pei's FV/PEIM measurement. So the host learns each PEIM's name+base at load, including
 early PEIMs before any measured-boot record exists for them.
 
-## Resume here (integrator, 2026-12-23, after G25 rev 2 merged as 4ec67e29f9)
+## ===== CORRECTION (2026-12-23, this session): rev 3 IS A PHANTOM — NO TELEMETRY IN PeiCore =====
+The whole rev-3 premise above is WRONG. Re-examined against the REAL extracted target
+(out/<snap>/diff/tgt/PeiCore.efi, coff-x86-64 @ FD VMA 0x820000; do NOT use out/<snap>/PeiCore.efi
+or .map -- those are OUR build copied for tooling, with google3/blaze-out paths because our build
+MIMICS Google's build paths for byte-identity).
 
-State: rev 1 (Image.c placeholders) and rev 2 (PeiCore links PvUefiLib; PEI_CORE mappings
-MemEncryptSevLib->PeiMemEncryptSevLib, AmdSvsmLib->Null; PEI_CORE LIBRARY_CLASS on
-PeiMemEncryptSevLib/CcExitLib) merged. PeiCore 308/311, AutoGen +8, 64 B short (67712/67776).
+Hard evidence the target PeiCore has no PvUefi log call:
+1. The "~944B fn at 0x828080" = **LoadAndRelocatePeCoffImage** (the standard upstream PE loader),
+   size 0x40f. Base arithmetic is exact: FD 0x828080 - module 0x7f40 = 0x820140 (the FV base); the
+   same base maps PeiLoadImageLoadImage (module 0x8524) to FD 0x828664. PeiLoadImageLoadImage calls
+   it at +0xbc as the NORMAL load step. Not telemetry.
+2. "Loading PEIM %g\n" IS UPSTREAM EDK2 (git blame: Liming Gao 2018-02-08, Image.c:698). Not a GCE
+   addition. Both our build and the target contain it.
+3. The "+88KB" in the reverted rev3 was NOT a MemEncryptSev/SEV code cluster. It is PvUefiLib's
+   single static `mRequest` buffer = **0x145b0 (83,376 bytes)** in .data. Referencing ANY PvUefiLib
+   function from PeiCore drags that 81KB static in. In PvUefiPei (PEIM) MemEncryptSevIsEnabled is a
+   23-byte stub and there is no PSC/SVSM cluster; PvUefiPei's ~100KB is ~81KB mRequest data + ~18KB
+   .text. So the earlier "SEV closure" diagnosis was wrong on both the cause and the fix.
+4. There are ZERO loadable PvUefiLib .text/.data symbols, no mRequest, no LogModuleLoad, in a
+   PeiCore that matches the target 308/311. rev 2 (PvUefiLib linked for its [Pcd]/[Guids]
+   DECLARATIONS only, code+data dead-stripped) IS the faithful reproduction of the target's PeiCore.
 
-Rev 3 (the PvUefiLogModuleLoadEvent call in PeiLoadImageLoadImage, mirroring DxeCore G43) is
-functionally right but pulls an ~88 KB MemEncryptSevLib closure through PvUefiCall (PeiCore
-155584 B). The target's PeiCore calls one ~944 B function at 0x828080. Leads:
-1. PvUefiPei (G22) calls PvUefiLib from PEI and builds lean. Compare its link map/closure with
-   rev 3 PeiCore: which MemEncryptSevLib instance/mapping (PEIM vs PEI_CORE) or compiled-out SEV
-   branch keeps it small? The rev 2 PEI_CORE MemEncryptSevLib mapping may be what to revisit.
-2. Size paradox: rev 2 without the call is already within 64 B, yet the target has the ~944 B
-   function. So the target lacks ~880 B we build. Find it; fnbyname 0x828080 against PvUefiPei's
-   PvUefiLogModuleLoadEvent/PvUefiCall to see whether it is those, inlined.
-Fallback: if unresolved within a session, commit the call functionally if the from-source PEI FV
-still fits, recorded as byte-blocked by the PEI closure; otherwise park with these notes.
-Measurement ordering (for the row): the report fires at load time for every PEIM, including
-those loaded before Tcg2Pei; it is not ordered with or gated by measurement.
+So: DROP rev 3. There is no PvUefiLogModuleLoadEvent call in GCE's PeiCore. The DxeCore G43 call
+does NOT have a PEI analog. rev 2 is the complete library half and is correct.
+
+REMAINING PeiCore gap (64 B short, 308/311), fully characterized -- NOT telemetry:
+ a) PeiLoadImageLoadImage (0.890): the upstream "Loading PEIM at 0x%11p EntryPoint=0x%11p " DEBUG is
+    an if/else (Machine != EFI_IMAGE_MACHINE_IA64). Both machine checks accept only X64(0x8664)+
+    IA32(0x14c), so Machine is never IA64 and the two branches are functionally IDENTICAL (both emit
+    r8=rsi, r9=*ImageAddressArg). GCE's build keeps BOTH identical branches (~15 insns / ~50 B); our
+    build folds them to one (identical-branch folding / cross-jumping). Same source, same clang
+    (llvmorg-24-init-211-g4584a648-1). This is a compiler branch-fold/opt artifact on a DEBUG-only
+    path, ~the whole 64 B. Likely needs an -mllvm / -fno-* flag match (cross-jump / tail-merge) or
+    park. See [[oz-inlining-linkage-lever]] for the opt-flag class.
+ b) ProcessLibraryConstructorList (0.859): differs ONLY by two __LINE__ immediates, both off by
+    exactly +8 (target 0x176/0x179 vs ours 0x16e/0x171). PeiCore's AutoGen.c needs +8 declaration
+    lines before ProcessLibraryConstructorList (same tuning class as G21 rev 5's PvUefiLib +29).
+    The big trailing "deletion" fnbyname shows for this fn is a range-estimate artifact (garbage
+    disasm), not real. Achievable: identify 8 AutoGen lines (GUIDs/Ppis/Pcds) GCE's PeiCore declares
+    that ours doesn't.
+ c) _gPcd_FixedAtBuild_PcdPeiCoreMaxPeiStackSize (0.000, target ~0xNone): tooling artifact, not real.
+
+TOOLING NOTE for next time: funcmatch's fnbyname masked diff mis-renders (it showed push $0x44 where
+the real target has push $0x40, and bogus multi-thousand-insn deletions from range overshoot). Always
+confirm against objdump of out/<snap>/diff/tgt/<Mod>.efi (the real target) at the FD-absolute address.
