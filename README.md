@@ -48,11 +48,11 @@ evidence for every row: `PATCHES.md`.
 ```
 ██████████████████████████████▓▓▓▓▓▓▓▓▓░
 █ byte-identical rebuild       90 / 119  (76%)
-▓ functionally equivalent      26 / 119  (22%)
-░ remaining                     3 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      25 / 119  (21%)
+░ remaining                     4 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: CpuDxe 1A1E4886, CpuMpPei EDADEB9D, PvUefiRuntimeDxe.  
+Remaining, in progress: BdsDxe, CpuDxe 1A1E4886, CpuMpPei EDADEB9D, PvUefiRuntimeDxe.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
