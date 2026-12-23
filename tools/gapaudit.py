@@ -38,6 +38,11 @@ masked, int3/nop padding dropped). Then:
                instructions, see abi_guess): "ABI: target ms_abi / built sysv" usually means a missing
                EFIAPI. --abi prints only these lines.
 
+Each "over-represented in our build" (net built-only) function is masked-searched across the whole
+target .text (masked_run): a full match prints "PRESENT in target @ addr: mis-attributed, NOT
+over-emitted" -- the function's bytes ARE in the image, just placed in the wrong gap by the anchor
+pass, so it is not real over-emission. Only functions with no masked match are genuinely built-only.
+
 The target's .text also holds its read-only data after the code; the code end is found from our data
 (see target_code_end) and windows of improbable instructions (data disassembled as code) are dropped
 from both sides and counted.
@@ -183,6 +188,28 @@ def mask(ins):
     ins = re.sub(r"\$-?(0x[0-9a-f]+|\d+)", "$i", ins)        # immediates (__LINE__, sizes, constants)
     ins = re.sub(r"-?0x[0-9a-f]+(?=\()", "d", ins)           # displacements (stack frame, fields)
     return re.sub(r"\s+", " ", ins).strip()
+
+
+def masked_run(needle, haystack):
+    """Longest run of `needle` (a list of masked insns) found in `haystack` (masked insns), anchored
+    at a matching first insn. Returns (run_len, haystack_index). run_len == len(needle) means the whole
+    sequence is present -- i.e. the function's bytes DO exist in the target, so a tool should not call
+    it absent / over-emitted / unpaired; it is a name/object mis-match. Fast enough for per-function
+    checks (anchored on the first insn)."""
+    if not needle:
+        return 0, -1
+    best, at, first = 0, -1, needle[0]
+    for i, h in enumerate(haystack):
+        if h != first:
+            continue
+        l = 1
+        while i + l < len(haystack) and l < len(needle) and haystack[i + l] == needle[l]:
+            l += 1
+        if l > best:
+            best, at = l, i
+            if best == len(needle):
+                break
+    return best, at
 
 
 def in_units(b, units):
@@ -638,11 +665,19 @@ def report(label, t, b, units, strings, top, fh, data_ptrs=()):
                f"t:{tr[0]:#x}-{tr[1]:#x}" if tr else "?")
         w(f"  {name:42} {s['t']:5} {s['b']:5}  net {s['t'] - s['b']:+5d}  b:{addr:#x} ({j - i} insns)  {trs}  [{lib}]\n")
     w("\nfunctions most over-represented in our build (net built-only):\n")
+    tmask = [x[1] for x in t]
     for u, s in sorted(stats.items(), key=lambda x: x[1]["t"] - x[1]["b"])[:max(5, top // 2)]:
         if s["b"] <= s["t"]:
             break
         i, j, name, lib, addr, asm = spans[u]
-        w(f"  {name:42} {s['t']:5} {s['b']:5}  net {s['t'] - s['b']:+5d}  b:{addr:#x}  {s['trange'] if isinstance(s['trange'], str) else ''} [{lib}]\n")
+        # Before calling it over-emitted, search the whole target for its masked byte sequence: a full
+        # match means the function IS in the image (mis-attributed to the wrong gap), not over-emitted.
+        nmask = [b[k][1] for k in range(i, j)]
+        run, at = masked_run(nmask, tmask)
+        note = (f"  -- PRESENT in target @ {t[at][0]:#x} (masked byte-identical): mis-attributed, NOT over-emitted"
+                if nmask and run == len(nmask) else
+                f"  -- partial {run}/{len(nmask)} in target @ {t[at][0]:#x}" if run >= max(4, len(nmask) * 3 // 4) else "")
+        w(f"  {name:42} {s['t']:5} {s['b']:5}  net {s['t'] - s['b']:+5d}  b:{addr:#x}  {s['trange'] if isinstance(s['trange'], str) else ''} [{lib}]{note}\n")
     if unattr:
         w("\nunattributed target gaps (no built function placed there), largest first:\n")
         for g, e in sorted(unattr, key=lambda x: x[0] - x[1])[:10]:

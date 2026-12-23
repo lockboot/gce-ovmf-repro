@@ -226,8 +226,22 @@ def main():
         print(f"  t:{s:#07x}-{e:#07x}  {pz} conf {conf:.2f}  {'; '.join(ev) or 'no evidence'}{merge}")
     unpaired = [b for b in d["bfuncs"] if b not in d["used"] and not b.startswith(("Process", "_Module"))]
     if unpaired:
-        print(f"# built symbols with no target pairing ({len(unpaired)}): "
-              + ", ".join(sorted(unpaired)[:12]) + (" ..." if len(unpaired) > 12 else ""))
+        # Before calling a built symbol absent, search the target .text for its masked byte sequence:
+        # a full match means its bytes ARE in the image (a name/object mis-pairing, not absent).
+        tmask = [ga.mask(i) for _a, _mn, i in d["tins"]]
+        taddr = [a for a, _mn, _i in d["tins"]]
+        print(f"# built symbols with no target pairing ({len(unpaired)}):")
+        for b in sorted(unpaired):
+            _ba, _bsz, _lib, _bev, bbody = d["bfuncs"][b]
+            nmask = [ga.mask(i) for _a, _mn, i in bbody]
+            run, at = ga.masked_run(nmask, tmask)
+            if nmask and run == len(nmask):
+                tag = f"PRESENT in target @ {taddr[at]:#x} (masked byte-identical) -- mis-pairing, NOT absent"
+            elif run >= 4:
+                tag = f"partial match {run}/{len(nmask)} masked insns @ {taddr[at]:#x}"
+            else:
+                tag = f"no masked match ({run}/{len(nmask)}) -- likely genuinely absent/over-emitted"
+            print(f"    {b:34} {tag}")
 
 
 if __name__ == "__main__":
