@@ -5,12 +5,13 @@ and the per-file / per-function offset.
 Two sources of __LINE__ in a CLANGDWARF build:
   * DebugAssert: lea FileName->rcx; lea Expr->r8; (movl $N,%edx | pushq $N;popq %rdx); call DebugAssert.
     FileName is the embedded __FILE__ string; N is __LINE__. In this build __FILE__ is a bare
-    basename with no directory, so two source files sharing a basename (e.g. PlatformPei/IntelTdx.c
-    and library PlatformInitLib/IntelTdx.c) used to merge under 'IntelTdx.c' and misalign. Groups are
-    keyed by owning object / basename instead: built asserts by the built .map address window, target
-    asserts by their enclosing fnbound function mapped through its paired built function to that
-    function's lib (target XIP PEIMs sit at FV offsets, a different coordinate from the .map). An
-    unpaired/out-of-range address falls back to '?/<file>'.
+    basename with no directory, and two source files can share a basename even inside one object
+    (e.g. MpInitLib's AmdSev.c and X64/AmdSev.c), so neither basename nor owning-object keying can
+    tell them apart. Asserts are keyed by ENCLOSING FUNCTION instead (built asserts by the built .map
+    unit; target asserts by the enclosing fnbound function mapped through its paired built symbol --
+    target XIP PEIMs sit at FV offsets, a different coordinate from the .map). Each group is labelled
+    <file>:<function>. A drift on a function that is byte-exact in an IDENTICAL/REBASED module is
+    tagged REFUTED (same source there, so not real drift; needs out/<snap>/compare.txt).
   * DEBUG("...%a Ln%d...", __func__, __LINE__, ...): lea Fmt->rdx; lea __func__->r8; movl $0x100,%ecx;
     movl $N,%r9d; call DebugPrint. __func__ names the function; N is __LINE__. Grouped by __func__.
 
@@ -106,45 +107,64 @@ def extract(insns, reader):
     return asserts, debugs
 
 
-def filelabel(key):
-    """Readable display of a __FILE__ group key: drop the long bind-mount workspace prefix so a full
-    path shows as e.g. OvmfPkg/Library/PlatformInitLib/IntelTdx.c. Trimming only the shared prefix
-    keeps every label unique (the part after the marker is what distinguishes the files)."""
-    marker = "edk2_files_dir/"
-    i = key.rfind(marker)
-    return key[i + len(marker):] if i >= 0 else key
+_IDENT_CACHE = None
 
 
-def owner_fn(units):
-    """addr -> owning object (lib short name, no '.lib') from the built .map units; None outside any
-    unit. The embedded DebugAssert __FILE__ in this build is a bare basename (no directory), so the
-    .map owning object is the only thing that tells two same-basename source files apart."""
-    starts = [u[0] for u in units]
+def identical_index(snap):
+    """{(lib, symbol): module} for every function in a module `compare` reports IDENTICAL/REBASED.
+    A drift on a function byte-exact in such a module is refuted (same source, so not real drift).
+    Needs out/<snap>/compare.txt; returns {} (guard disabled) if absent. Mirrors fnlint's guard."""
+    global _IDENT_CACHE
+    if _IDENT_CACHE is not None:
+        return _IDENT_CACHE
+    idx = {}
+    snap = snap or ga.SNAP
+    cmp_path = os.path.join(ga.ROOT, "out", snap, "compare.txt")
+    if not os.path.exists(cmp_path):
+        _IDENT_CACHE = idx
+        return idx
+    lines = [re.match(r"(\S+)\s+(IDENTICAL|REBASED)\b", ln) for ln in open(cmp_path)]
+    lines = [m for m in lines if m]
+    # Resolve any @GUID prefixes to full GUIDs (as fnbound does) only if needed; target_modules
+    # scans the FD, so skip it when no IDENTICAL/REBASED module is a GUID copy.
+    tmods = None
+    for m in lines:
+        base, _, gp = m.group(1).partition("@")
+        guid = None
+        if gp:
+            if tmods is None:
+                tmods = ga.target_modules(os.path.join(ga.ROOT, ga.FD))
+            cands = [g for n, g, _pe in tmods if n == base and g.startswith(gp.upper())]
+            if not cands:
+                continue
+            guid = cands[0]
+        try:
+            _efi, mapf = ga.built_paths(base, guid, snap)
+            if not mapf or not os.path.exists(mapf):
+                continue
+            units, _ = ga.map_units(mapf)
+        except Exception:
+            continue
+        for _a, _s, fn, lib, _asm in units:
+            idx.setdefault((lib, fn), m.group(1))
+    _IDENT_CACHE = idx
+    return idx
 
-    def owner(addr):
-        k = bisect.bisect_right(starts, addr) - 1
-        if 0 <= k and addr < units[k][0] + units[k][1]:
-            lib = units[k][3] or ""
-            return lib[:-4] if lib.endswith(".lib") else (lib or "?")
-        return None
 
-    return owner
-
-
-def split_by_owner(groups, owner):
-    """Regroup {file: [(line,addr)]} into {owningobj/file: [...]} so two source files sharing a
-    basename (e.g. PlatformPei/IntelTdx.c vs library PlatformInitLib/IntelTdx.c, both embedding the
-    bare string 'IntelTdx.c') stop merging. Built-map address windows classify both target and built
-    asserts -- byte-repro keeps the two layouts aligned where it matters; an address outside every
-    unit falls back to '?/<file>'. Lines within a group are re-sorted by address."""
+def group_by_func(asserts, funcof):
+    """Regroup {basename: [(line,addr)]} by ENCLOSING FUNCTION (built symbol name), not basename, so
+    two source files that share a basename inside one object (e.g. MpInitLib AmdSev.c and
+    X64/AmdSev.c) stop merging -- their functions are distinct. Each group records the owning file
+    (for display) and lib (for the IDENTICAL guard). funcof(addr) -> (built_symbol, lib)."""
     out = {}
-    for f, lst in groups.items():
-        base = f.rsplit("/", 1)[-1]
+    for base, lst in asserts.items():
         for line, a in lst:
-            lib = owner(a)
-            out.setdefault(f"{lib}/{base}" if lib else f"?/{base}", []).append((line, a))
-    for lst in out.values():
-        lst.sort(key=lambda x: x[1])
+            nm, lib = funcof(a)
+            key = nm or f"?@{a:#x}"
+            g = out.setdefault(key, {"lines": [], "file": base, "lib": lib})
+            g["lines"].append((line, a))
+    for g in out.values():
+        g["lines"].sort(key=lambda x: x[1])
     return out
 
 
@@ -169,34 +189,52 @@ def main():
     d = fb.collect(mod, args.get("SNAP"), args.get("FD"))
     ta, td = extract(d["tins"], d["treader"])
     ba, bd = extract(d["bins"], d["breader"])
-    # Built asserts: classify by built-map address window. Target asserts: XIP PEIMs sit at FV
-    # offsets, a different coordinate from the built .map, so classify by the enclosing TARGET
-    # function (fnbound boundaries) mapped through its paired BUILT function to that function's lib.
-    owner_b = owner_fn(d["units"])
-    name2lib = {u[2]: (u[3][:-4] if u[3].endswith(".lib") else (u[3] or "?")) for u in d["units"]}
+    # Group asserts by ENCLOSING FUNCTION (built symbol), not basename. Built asserts: addr -> built
+    # .map unit. Target asserts: XIP PEIMs sit at FV offsets (a different coordinate from the .map),
+    # so map addr -> enclosing TARGET fnbound function -> its paired BUILT symbol.
+    units = d["units"]
+    ustarts = [u[0] for u in units]
+    name2lib = {u[2]: u[3] for u in units}
+
+    def funcof_b(addr):
+        k = bisect.bisect_right(ustarts, addr) - 1
+        if 0 <= k and addr < units[k][0] + units[k][1]:
+            return units[k][2], units[k][3]
+        return None, None
+
     trows = sorted(d["rows"], key=lambda r: r[0])
     tstarts = [r[0] for r in trows]
 
-    def owner_t(addr):
+    def funcof_t(addr):
         k = bisect.bisect_right(tstarts, addr) - 1
         if 0 <= k and addr < trows[k][1]:
-            return name2lib.get(trows[k][3])
-        return None
+            nm = trows[k][3]
+            return nm, name2lib.get(nm)
+        return None, None
 
-    ta, ba = split_by_owner(ta, owner_t), split_by_owner(ba, owner_b)
+    gt, gb = group_by_func(ta, funcof_t), group_by_func(ba, funcof_b)
+    ident = identical_index(args.get("SNAP"))
 
     print(f"# linemap {mod}  (__LINE__ embedded in the image vs our build)")
-    print("## ASSERT groups (DebugAssert, keyed by owning object / __FILE__):")
-    keys = sorted(set(ta) | set(ba))
-    labels = {k: filelabel(k) for k in keys}
-    width = min(max((len(v) for v in labels.values()), default=0), 60)
-    for f in keys:
-        tl, bl = ta.get(f, []), ba.get(f, [])
+    print("## ASSERT groups (DebugAssert, keyed by enclosing function / __FILE__):")
+    if not ident:
+        print("# (IDENTICAL-module drift cross-check disabled: no out/<snap>/compare.txt)")
+    keys = sorted(set(gt) | set(gb))
+    labels = {k: f"{(gb.get(k) or gt.get(k))['file']}:{k}" for k in keys}
+    width = min(max((len(v) for v in labels.values()), default=0), 56)
+    for k in keys:
+        tg, bg = gt.get(k), gb.get(k)
+        tl = tg["lines"] if tg else []
+        bl = bg["lines"] if bg else []
         res = diff_group(tl, bl)
         tag = "match" if res is None else (
             f"first divergence: target Ln{res[1]} vs built Ln{res[2]} (offset {res[0]:+d})"
             if res[0] is not None else f"count differs ({len(tl)} target / {len(bl)} built)")
-        print(f"  {labels[f]:{width}} {len(tl):3} target / {len(bl):3} built asserts  {tag}")
+        lib = (bg or tg)["lib"]
+        contra = ident.get((lib, k))
+        if res is not None and contra:
+            tag += f"  [REFUTED by IDENTICAL module {contra}; same function is byte-exact there]"
+        print(f"  {labels[k]:{width}} {len(tl):3} t / {len(bl):3} b  {tag}")
     print("## DEBUG '%a Ln%d' groups (by __func__):")
     rows = []
     for fn in sorted(set(td) | set(bd)):

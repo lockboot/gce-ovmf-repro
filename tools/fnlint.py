@@ -127,21 +127,32 @@ def identical_index(snap):
     idx = {}
     snap = snap or ga.SNAP
     cmp_path = os.path.join(ga.ROOT, "out", snap, "compare.txt")
-    if os.path.exists(cmp_path):
-        for ln in open(cmp_path):
-            m = re.match(r"(\S+)\s+(IDENTICAL|REBASED)\b", ln)
-            if not m:
+    if not os.path.exists(cmp_path):
+        _IDENT_CACHE = idx
+        return idx
+    lines = [m for m in (re.match(r"(\S+)\s+(IDENTICAL|REBASED)\b", ln) for ln in open(cmp_path)) if m]
+    # Resolve any @GUID prefixes to full GUIDs (as fnbound does); target_modules scans the FD, so
+    # only do it when an IDENTICAL/REBASED module is a GUID copy (e.g. CpuDxe@6490F1C5).
+    tmods = None
+    for m in lines:
+        base, _, gp = m.group(1).partition("@")
+        guid = None
+        if gp:
+            if tmods is None:
+                tmods = ga.target_modules(os.path.join(ga.ROOT, ga.FD))
+            cands = [g for n, g, _pe in tmods if n == base and g.startswith(gp.upper())]
+            if not cands:
                 continue
-            base, _, guid = m.group(1).partition("@")
-            try:
-                _efi, mapf = ga.built_paths(base, guid or None, snap)
-                if not mapf or not os.path.exists(mapf):
-                    continue
-                units, _ = ga.map_units(mapf)
-            except Exception:
+            guid = cands[0]
+        try:
+            _efi, mapf = ga.built_paths(base, guid, snap)
+            if not mapf or not os.path.exists(mapf):
                 continue
-            for _addr, _size, fn, lib, _asm in units:
-                idx.setdefault((lib, fn), m.group(1))
+            units, _ = ga.map_units(mapf)
+        except Exception:
+            continue
+        for _addr, _size, fn, lib, _asm in units:
+            idx.setdefault((lib, fn), m.group(1))
     _IDENT_CACHE = idx
     return idx
 
