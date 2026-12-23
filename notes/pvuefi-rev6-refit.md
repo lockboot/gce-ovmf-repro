@@ -212,3 +212,30 @@ fix shifts everything below it by +25, including where GetFirmwareInfo lands. So
      Tcg2Pei). Do padding LAST, after (1)-(4), since they move the tail.
 Verify final: SecurityStubDxe + PvUefiPei + Tcg2Dxe anchors all match; no-loss vs work/compare-main.txt;
 this is the stage that carries the byte check. Then revisit GoneVirtual out-of-line predicate (deferred (i)).
+
+## STAGE 3 SIMPLIFICATION (lane1, approved): NO Pkcs7 comment-decode needed
+The image proves the line count between Pkcs7's ASSERT(FALSE) (1213) and the success asserts (1259/1260),
+so insert a "(placeholder, ours)" block of EXACTLY that size (25 lines) between them -- rule-compliant
+because it gives byte identity (user's placeholder rule). Same for the GetFirmwareInfo end padding to
+1414/1418. So Stage 3 is now pure placeholder-padding like stages 1-2, no per-function internal decode:
+  (1) var-fn assert -2  (2) Pkcs7 FALSE +2  (3) Pkcs7 success +25 placeholder block between the two
+  (4) X509 +1  (5) move GetFirmwareInfo to the end, placeholder-pad to 1414/1418 (do last).
+Resume = mechanical: edit, grep anchors, build, verify SecurityStubDxe+PvUefiPei+Tcg2Dxe, no-loss, commit.
+
+## RE-FIT COMPLETE (2026-12-23)
+Stage 3a 877a0d95d2 (Pkcs7 asserts 1213/1259/1260) + Stage 3b b5bb6d6fb3 (GetFirmwareInfo to the end,
+1414/1418) on top of merged b6a77c40d9. All PvUefiLib.c source-line anchors now match the target in
+PvUefiPei, SecurityStubDxe AND Tcg2Dxe: PortIOCall 389/392/423/425; MakePagesShared 469/478/488;
+PvUefiCall 503/504/524/539/549; MakePagesPrivate 610/619/629; AllocateSharedPages 646/651;
+InitRequest 812/838; Pkcs7 1213/1259/1260; GetFirmwareInfo 1414/1418. SecurityStubDxe net +132 -> +67.
+no-loss 79/31/5 throughout (floor held). GetFirmwareInfo and PvUefiCall both use the STATIC-helper-above
++ clang-inline trick for the image's non-monotonic (entry DEBUG below the asserts) layout.
+COUPLING LESSON: moving GetFirmwareInfo out from above Pkcs7 shifted Pkcs7's stage-3a anchors; fixed by
+relocating the padding from before-GetFirmwareInfo to above-the-crypto-block so both land at once.
+RESIDUALS (documented, not grinding): (1) GetFirmwareInfo entry DEBUG at 1434 vs image 1430 (format block
+~4 lines more compact; closing it risks codegen change). (2) PvUefiCall GoneVirtual inline-vs-out-of-line
+in SecurityStubDxe = the deferred predicate (i), NEXT task: out-of-line phase-split predicate (PEI FALSE /
+DXE flag), least-plumbing route, measure with autogenshift, coordinate placeholder balancing with lane5.
+NOTE: lane3's MemEncryptSevLib-drop idea was REFUTED by build+compare (image HAS the SEV cluster; it is a
+pure library-ORDER issue, not a missing lib) -- do NOT drop MemEncryptSevLib. PvUefiIsConfidential decode
+for PvUefiPei's own byte-exactness is still open (separate from link order).
