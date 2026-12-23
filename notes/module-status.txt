@@ -19,7 +19,6 @@ PeiCore                 functional  no Google code visible in its own functions;
 PlatformPei             functional  G40, U28, U32, G52
 PvUefiPei               functional  G22
 QemuFwCfgAcpiPlatform   functional  G19 (Compare Only approximated)
-QemuVideoDxe            functional  G27
 SecurityStubDxe         functional  B13 delegating crypto
 Tcg2Pei                 functional  G44
 TdTcg2Dxe               functional  U23, G31; library set open
