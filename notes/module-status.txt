@@ -25,18 +25,18 @@ TdTcg2Dxe               functional  U23, G31; residue is register allocation (la
 TdxDxe                  functional  G16; residue is register allocation, inlining and library data (lane4, notes/tdx-g16-shape.md)
 TrEEAcpi                functional  G6, G60 (dual measurement); residue +12 insns block placement/regalloc in TpmMeasureAndLogData (parked)
 UiApp                   functional  no Google change of its own
-Tcg2Dxe                 remaining   image links the real AmdSvsmLib (0x80D000 present); ours Null, so the SVSM vTPM path is stubbed (SEV-SNP only; lane5 restructure)
+Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes
 PlatformDxe             functional  G32; own functions exact
 PvUefiRuntimeDxe        functional  G23 incl. gDS runtime mapping of the PvUefi page; own +17 after the fix; rest is shared PvUefiLib bytes (gapaudit)
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
-CpuDxe@6490F1C5         remaining   image links the real AmdSvsmLib per AutoGen analysis; ours Null (SEV-SNP only; lane5 restructure)
+CpuDxe@6490F1C5         functional  single-processor copy; G51-G53; real AmdSvsmLib as in the image (G47 rev 3)
 
 
 AmdSevDxe               functional  G70 live-migration variable, SNP page-state (G47 rev 2); own net -2; residue PvUefiLib bytes
 SecMain                 functional  SVSM discovery, CAA MSR filter, SNP page-state via AmdSvsmLib (U51, U59, U60-U63); 274/282
 CpuMpPei@EDADEB9D       functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50)
 CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47)
-BootScriptExecutorDxe   remaining   image links the real AmdSvsmLib (0x80D000 present); ours Null (SEV-SNP only; lane5 restructure)
+BootScriptExecutorDxe   functional  SNP page-state; real AmdSvsmLib as in the image (G47 rev 3)
 IoMmuDxe                functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
 FvbServicesRuntimeDxe   functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +30, library bytes
 Tcg2ConfigPei           functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
