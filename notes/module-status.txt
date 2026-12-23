@@ -16,7 +16,7 @@ GSetup                  functional  G20
 LegacyBiosDxe           functional  G37
 PciHostBridgeDxe        functional  G36
 PeiCore                 functional  G25 revs 1-2; 308/311; residue: DEBUG if/else compiler fold, AutoGen +8 of unreferenced declarations (unrecoverable)
-PlatformPei             remaining   MISSING (gap audit): IntelTdxInitialize makes the PvUefi request region (0x1600000, 32 pages) shared and sets its PCDs; AmdSevInitialize same for SEV; "Adjusting PciBase for PCIe MMCFG" path
+PlatformPei             remaining   G40 rev 2 done (PvUefi buffer shared + reserved, own net -1); left: "Adjusting PciBase for PCIe MMCFG" path in PlatformInitLib (+77)
 PvUefiPei               functional  G22
 QemuFwCfgAcpiPlatform   remaining   MISSING (gap audit): three functions ("ACPI PCI PCD Vals", "Unregonized PCI descriptor type", "Filtered whitelist"); CompareOnly approximated
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
