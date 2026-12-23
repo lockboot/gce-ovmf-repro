@@ -75,9 +75,10 @@ Review:
 - **Host-driven ACPI table loader extended** (G19; observed): QemuFwCfgAcpiPlatform accepts new GCE
   loader commands from the host (PCI root/hole patching, byte dumps, compare-only), reads a PCI resource
   whitelist from fw_cfg, and rewrites the DSDT per PCI bus.
-- **Host can enable DMA for every PCI device early** (G28; reproduced in PciEnumerator.c): when the
+- **Host can enable DMA for every PCI device early** (G28; reproduced): when the
   host sets fw_cfg `goog/early-pci` to 1, PciBusDxe turns on bus mastering (plus I/O and memory
-  decoding) for every PCI device during enumeration.
+  decoding) for every PCI device during enumeration; PciBusDxe also keeps PCI bus numbers the host
+  already programmed into bridges.
 - **Host decides which NVMe disks the firmware uses** (G17; reproduced): Google NVMe controllers marked
   "not a boot disk" in a vendor-specific PCI capability are skipped by the NVMe driver.
 - **Boot manager picks a boot loader from disk contents** (G24; observed): GCE's UefiBootManagerLib
@@ -97,28 +98,28 @@ As of 2026-12-23, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`)
 evidence for every row: `PATCHES.md`.
 
 ```
-Modules rebuilt from source   █████████████████████░░░░░░░░░  82 / 119  (69%)
+Modules rebuilt from source   █████████████████████░░░░░░░░░  83 / 119  (70%)
 ```
 
 The whole image already reproduces exactly: `make baseline` builds from source, takes Google's
-copy of the 37 modules below, and gets the target's sha256. Each module rebuilt from source
+copy of the 36 modules below, and gets the target's sha256. Each module rebuilt from source
 shortens that list.
 
-The 37 modules not yet rebuilt from source:
+The 36 modules not yet rebuilt from source:
 
 | Group | Modules | Status |
 |---|---|---|
 | Use PvUefiLib (Google's host-call library) | 14: PvUefiPei, PvUefiRuntimeDxe, AmdSevDxe, BdsDxe, DxeCore, PlatformDxe, PlatformPei, SecurityStubDxe, Tcg2Dxe, Tcg2Pei, UiApp, and through UefiBootManagerLib ConPlatformDxe, DriverHealthManagerDxe, Shell | PvUefiLib being reconstructed; the last three already match apart from the library list (G24) |
 | Google-only modules (GooglePkg) | 2: GSetup, TrEEAcpi | GSetup nearly done (G20); TrEEAcpi not started |
-| Upstream modules with GCE changes or a different library set | 21 | each over 90% of functions exact (CpuDxe, CpuMpPei not yet measured); TdxDxe (G16) and the ACPI loader (G19) carry large GCE additions |
+| Upstream modules with GCE changes or a different library set | 20 | each over 90% of functions exact (CpuDxe, CpuMpPei not yet measured); TdxDxe (G16) and the ACPI loader (G19) carry large GCE additions |
 
 | Area | Status |
 |---|---|
-| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 35 not-yet-matching modules (and 2 binary stand-ins, F4) gives the target's SHA-256 |
+| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 34 not-yet-matching modules (and 2 binary stand-ins, F4) gives the target's SHA-256 |
 | Base | edk2-stable202302 (`f80f052277`), 47 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
 | Toolchain | Identified and pinned: LLVM trunk of 2026-07-17 (Chromium snapshot 24-init-211), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
 | Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
-| Modules, PE level (`make compare`) | 82 of 112 built modules: 78 byte-identical, 4 XIP PEIMs identical once relocated to the target's address (PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei) |
+| Modules, PE level (`make compare`) | 83 of 113 built modules: 79 byte-identical, 4 XIP PEIMs identical once relocated to the target's address (PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei) |
 | Modules, FFS level (`tools/ffscompare.py`) | 79 of 124 identical (includes the binary stand-ins below) |
 | ResetVector / SEC metadata | Byte-identical (U9, U10) |
 | Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |
