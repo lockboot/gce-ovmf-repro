@@ -239,3 +239,162 @@ DXE flag), least-plumbing route, measure with autogenshift, coordinate placehold
 NOTE: lane3's MemEncryptSevLib-drop idea was REFUTED by build+compare (image HAS the SEV cluster; it is a
 pure library-ORDER issue, not a missing lib) -- do NOT drop MemEncryptSevLib. PvUefiIsConfidential decode
 for PvUefiPei's own byte-exactness is still open (separate from link order).
+
+## GONEVIRTUAL PREDICATE (deferred (i)) -- decode + approach (2026-12-23), NOT yet implemented
+Decoded PvUefiGoneVirtual across consumers:
+ - SecurityStubDxe: 0x75c2 = `xorl %eax,%eax; retq` = CONSTANT FALSE, out-of-line (gate calls it: 0x7582
+   IsConfidential, then 0x75c2 GoneVirtual).
+ - PvUefiPei: GoneVirtual is constant FALSE too (recon: PEI RequestInPlace folds to just !IsConfidential,
+   the `|| GoneVirtual` term dropped because GoneVirtual is constant FALSE in PEI).
+ - PvUefiRuntimeDxe: GoneVirtual = EfiGoneVirtual() from UefiRuntimeLib, reads the SVAM flag data_4090b2
+   (out-of-line movb flag; retq). This is the only RUNTIME driver.
+ (NB: the lazy-cached `cmpb checked / movb cached / callq TdIsEnabled` functions at 0x89a2a3 / 0x123d are
+  PvUefiTdxEnabled, NOT GoneVirtual -- do not confuse.)
+OUR CURRENT: PvUefiGoneVirtual = `return mPvUefiGoneVirtual;` -> clang INLINES it (cmpb/movb global at the
+call site). Matches NOBODY: non-runtime wants out-of-line `xorl eax` (return FALSE), runtime wants
+out-of-line EfiGoneVirtual flag-read.
+WHY IT MATTERS: blocks PvUefiCall byte-exactness in SecurityStubDxe (the gate's GoneVirtual call) and the
+PERF wrap predicate in PvUefiPei getters.
+APPROACH (needs lane1/DSC + lane5/AutoGen -- this is NOT a lone PvUefiLib.c edit):
+ - Re-introduce a runtime instance (PVUEFI_INSTANCE_RUNTIME, mirrors the G21 rev-3 dropped idea but now
+   justified): PvUefiGoneVirtual noinline; `#ifdef PVUEFI_INSTANCE_RUNTIME return EfiGoneVirtual(); #else
+   return FALSE;`. PvUefiRuntimeDxe.inf sets the define + links UefiRuntimeLib; all other consumers use
+   base/crypt (return FALSE). This adds a UefiRuntimeLib dep ONLY to the runtime instance (least plumbing;
+   PEIM/non-runtime never link UefiRuntimeLib).
+ - DSC: PvUefiRuntimeDxe maps the runtime PvUefiLib instance; others unchanged.
+ - AutoGen: UefiRuntimeLib in the runtime instance adds declarations -> measure with autogenshift,
+   coordinate placeholder balancing with lane5 (likely only affects PvUefiRuntimeDxe).
+ - Verify: SecurityStubDxe PvUefiCall gate GoneVirtual becomes out-of-line `xorl eax`; PvUefiRuntimeDxe
+   GoneVirtual = EfiGoneVirtual; no-loss. Needs lane1 sign-off on the instance/DSC change before editing.
+
+## GONEVIRTUAL DONE (084427d68d) -- out-of-line phase-split, third runtime instance
+PvUefiGoneVirtual now __attribute__((noinline)), body `return (BOOLEAN)(PVUEFI_GONE_VIRTUAL);` (1 line,
+net-zero to preserve anchors). PVUEFI_GONE_VIRTUAL via CC_FLAGS: base/crypt = 0 (FALSE); new
+PvUefiRuntimeLib.inf (-DPVUEFI_INSTANCE_RUNTIME, links UefiRuntimeLib) = EfiGoneVirtual() (quoted -D to
+keep the parens past the shell). DSC maps PvUefiRuntimeLib only for PvUefiRuntimeDxe. UefiRuntimeLib.h
+include compensated by dropping one preamble blank -> all re-fit anchors unchanged.
+Verified: baseline IDENTICAL, no-loss 79/31/5, .efi ndiff improved SecurityStubDxe 94179->93303,
+PvUefiPei 18430->18402, PvUefiRuntimeDxe 17359->17328 (duplicate inlined copies collapse to one
+out-of-line fn). gapaudit net rises = funcmatch mis-pairing from the layout shift, NOT regressions
+(byte ndiff authoritative; confirmed via the ndiff drops).
+OPEN (for the AutoGen lane / lane5): runtime instance's UefiRuntimeLib adds ~10 AutoGen lines to
+PvUefiRuntimeDxe (autogenshift: 11 placeholders -> +10, 1 -> +20, so +1/placeholder-removed; need 21
+placeholders = 10 more unreferenced GUID tokens to zero it). Left at 11 (the verified-good ndiff state);
+not a no-loss risk. DSC edit (PvUefiRuntimeDxe component override) is in commit 084427d68d -- lane1 to
+merge/relocate per its DSC ownership.
+
+## AUTOGEN CALIBRATED (161bc44535) -- PvUefiRuntimeDxe autogenshift +0
+Grew PvUefiRuntimeLib.inf [Guids] 11 -> 23 (added gEfiCertSha256/384/512, gEfiAcpiTable/Acpi10/Acpi20,
+gEfiFileInfo/FileSystemInfo/FileSystemVolumeLabelInfoId, gEfiPartTypeSystemPart + gEfiPartTypeLegacyMbr,
+gEfiHobMemoryAllocModule). 10 of the first 12 were effective; 2 deduped (already in PvUefiRuntimeDxe),
+so +2 more. autogenshift PvUefiRuntimeDxe = +0 at all 12 sites. INF is PvUefiRuntimeDxe-only -> safe.
+no-loss 80/30/5 (BootScriptExecutorDxe flipped IDENTICAL via another lane's rebase, not this change).
+PvUefiRuntimeDxe ndiff unchanged (17328) -- the 12 AutoGen sites were already byte-matching; the fix is
+__LINE__-fidelity only.
+
+## PvUefiRuntimeDxe -> IDENTICAL: remaining (for lane1), StreamOut aside
+gapaudit: own-code gap only +17 (own_t 56 / own_b 39) -- the module's own functions are close. The big
+ndiff (17328 / 135168 = ~13%, first diff 0xe80) is dominated by library code, and funcmatch net (+304)
+is unreliable (mis-pairs after the GoneVirtual de-inline layout shift -- trust ndiff + own-code). Known
+G23 buckets still open (from the G23 first-build notes): (2) module fns (PvUefiRuntimeDxeInitialize,
+PvUefiRuntimeCommit 0.36, SetMode/handlers) first-cut; (3) wrong lib instances (ConfidentialComputing
+GuestHas 0.25, LibPcdGet64 DxePcdLib vs Null); (4) missing libs (~900-insn: DxePcdLib +
+UefiDevicePathLibDevicePathProtocol not linked). A precise per-function breakdown needs a masked-RVA
+compare pass (fnbyname), not funcmatch. Candidate next step if PvUefiRuntimeDxe is prioritized.
+
+## PvUefiRuntimeDxe MASKED-RVA PASS (161bc44535 tip) -- real per-function gaps, buckets re-verified
+fnmatch: 136/161 exact; target 7426 / built 7038 / matching 6261 insns. Non-exact ranked (from .fn):
+ OWN functions (bucket 2, the real work):
+  PvUefiRuntimeDxeInitialize  0.379  315 insns  <- BIGGEST; module entry (protocol installs, events).
+  PvUefiRuntimeCommit         0.364    5 insns
+  PvUefiVirtualAddressChangeHandler 0.818 10 insns
+ AutoGen / lib-set driven:
+  ProcessLibraryConstructorList 0.883 304 insns  <- depends on the resolved lib set/order.
+ PvUefiLib fns in the RUNTIME instance (GoneVirtual=EfiGoneVirtual there, so gate/RequestInPlace differ
+  from the base instance): PvUefiCall 0.882, GetVariable 0.739, GetNextVariableName 0.656,
+  SetVariable 0.730, QueryVariableInfo 0.713, RegisterLockedVariable 0.667, SetMode 0.713,
+  PortIOCall 0.788, GoneVirtual 0.889. (ratios partly funcmatch target-range estimates; confirm w/ fnbyname)
+ StreamOut 0.411 / StreamIn 0.222 -- SET ASIDE (user decision pending).
+ data symbols: gEfiVariableWriteArchProtocolGuid 0.000 (missing/0-addr), gEfiEventVirtualAddressChangeGuid
+  0.154, gEfiHobListGuid 0.308, gPvUefiVariableLockProtocolGuid 0.267, PCD _gPcd_* -- GUID/PCD data.
+BUCKET CORRECTIONS vs stale G23 notes (lane1 was right to re-verify):
+ - (3) ConfidentialComputingGuestHas is now EXACT (was 0.25). Resolved.
+ - (4) "missing DxePcdLib + DevicePathLib ~900 insns" is STALE: PvUefiRuntimeDxe.inf ALREADY links
+   DevicePathLib + PcdLib (+ HobLib, DxeServicesTableLib, UefiRuntimeLib, UefiBootServicesTableLib,
+   UefiRuntimeServicesTableLib). So no ~900-insn missing-lib gap now; ProcessLibraryConstructorList is
+   only 0.883 (close), consistent with the lib set being right. In plain words: device-path and dynamic
+   PCD support are present; the remaining divergence is the ENTRY-POINT reconstruction, not missing libs.
+PRIMARY NEXT: reconstruct PvUefiRuntimeDxeInitialize (meaning-first, variants.py) -- 315 insns, the
+registration of the Variable/VariableWrite arch protocols + the ReadyToBoot/ExitBootServices/
+VirtualAddressChange events; trust-relevant (runs the live-after-OS variable service). Big, fresh task.
+
+## PvUefiRuntimeDxeInitialize FUNCTIONAL CHECK (lane1 priority-first) -- 2026-12-23
+Compared protocol installs + event creates, image vs ours (image Initialize ~0x58fb-0x5dba):
+ PROTOCOLS (image, in order): InstallMultipleProtocolInterfaces gPvUefiVariableLockProtocolGuid
+  (CD3D0A05.. @5a50); InstallProtocolInterface gEfiVariableArchProtocolGuid (@5ace);
+  InstallProtocolInterface gEfiVariableWriteArchProtocolGuid (@5b4c); InstallMultipleProtocolInterfaces
+  gPvUefiRuntimeProtocolGuid (81D1675C.. @5dba). OURS installs the SAME FOUR, same methods, same order
+  (source lines 223/231/239/273). => NO missing protocol. gEfiVariableWriteArchProtocolGuid IS installed
+  (the fnmatch "0.000" was a data-symbol placement artifact, not a behaviour gap); DXE variable-write
+  readiness IS signalled.
+ EVENTS: image Initialize creates ReadyToBoot (7CE88FB3.. @58fb), ExitBootServices (27ABF055.. @598f),
+  and a VirtualAddressChange event (13FA7698.. @5be0) with notify 0x582e. Ours creates ReadyToBoot (198)
+  + ExitBootServices (208) in Initialize -- MATCH -- but creates its VAC event LAZILY in
+  PvUefiRuntimeRegister (PvUefiRuntimeCreateVirtualEvent, notify = PvUefiVirtualAddressChangeHandler),
+  NOT in Initialize.
+ ONE REAL DIFFERENCE (candidate functional gap, trust-relevant): the image's Initialize UNCONDITIONALLY
+  arms a VirtualAddressChange handler (0x582e) that at SetVirtualAddressMap calls PvUefiRuntimeCommit
+  (0x5651) + helpers (0x5709/0x574b) -- i.e. it commits/flushes pending runtime variable state and
+  converts pointers when the OS goes virtual. Ours only arms a VAC handler if a consumer Registers via
+  the Runtime protocol, and that handler converts mStatePtr/mRegisteredGetVariable but does NOT call
+  Commit. So on a boot where nothing Registers, our live-after-OS path does no SVAM commit/convert that
+  the image does. The image also has a second VAC notify 0x57f8 (2x gRT->ConvertPointer of module
+  globals 0x1f6b0/0x1f6a8) = the lazy/register path analog.
+ CLASSIFY/NEXT: needs the PvUefiRuntimeCommit (0x5651) + state-model (mState* fields, globals
+  0x1f6b8/0x1f6c8/0x7520) reconstruction to confirm it's a correctness gap and to add the Initialize VAC
+  arm. This is a real reconstruction (the state machine), not a one-line add. Flagged to lane1 to confirm
+  before committing a "functional fix", since the exact Commit-at-SVAM semantics drive it.
+
+## CORRECTION (2026-12-23) -- the Initialize VAC "functional gap" was a MIS-BOUNDED DECODE. No gap.
+Re-decoded reliably (function boundaries via prologue-after-return, not funcmatch estimates):
+ - Initialize starts 0x58c0 (funcmatch's 0x555e was wrong). It installs the 4 protocols and creates 3
+   events: ReadyToBoot (notify->SetMode(3)), ExitBootServices (notify->SetMode(5)), and a VAC event whose
+   notify 0x582e thunks to 0x4d3e = DEBUG-ONLY (DebugPrintEnabled/LevelEnabled/DebugPrint, __LINE__ 848;
+   NO ConvertPointer, NO Commit). My earlier "Initialize VAC calls PvUefiRuntimeCommit + converts state"
+   was from an awk range that bled into a neighbouring function -- WRONG.
+ - The real pointer-conversion VAC (0x57f8 = 2x gRT->ConvertPointer) is armed by a helper (0x57b8 <- 0x5772)
+   that has NO direct callers => it's the Runtime protocol's Register method, invoked indirectly by a
+   consumer. REGISTER-GATED, exactly like our PvUefiRuntimeRegister -> PvUefiRuntimeCreateVirtualEvent.
+ - ReadyToBoot->SetMode(3), ExitBootServices->SetMode(5): match ours. Protocols: match ours (4, same).
+CONCLUSION: NO functional/correctness gap in Initialize. The only difference is the image's Initialize
+also arms a DEBUG-ONLY VAC event (logs at SVAM) that we don't -- a byte/structural item, not a functional
+fix. So lane1's option (b) was actually right; the byte-level rebuild can optionally add that DEBUG-only
+VAC event to match. PvUefiRuntimeCommit (the protocol's Commit member, our stub) is a separate byte-level
+reconstruction, invoked via the protocol, NOT at SVAM. Lesson: bound functions by prologue-after-return
+before decoding; funcmatch address estimates are unreliable for this module.
+
+## PvUefiRuntimeDxeInitialize FULL DECODE (reliable, 0x58c0) -- no functional gap; byte-level map
+Image Initialize op sequence (each op followed by ASSERT_EFI_ERROR + DEBUG trace):
+ 1 CreateEventEx ReadyToBoot    -> notify SetMode(3)      [ours: line 198, matches]
+ 2 CreateEventEx ExitBootServices-> notify SetMode(5)     [ours: line 208, matches]
+ 3 InstallMultiple  gPvUefiVariableLockProtocolGuid       [ours: 223]
+ 4 InstallProtocol  gEfiVariableArchProtocolGuid          [ours: 231]
+ 5 InstallProtocol  gEfiVariableWriteArchProtocolGuid     [ours: 239]
+ 6 CreateEventEx VirtualAddressChange -> notify 0x582e->0x4d3e = DEBUG-ONLY (DebugPrint, __LINE__ 848)  [ours: MISSING]
+ 7 [conditional on data_74d8!=0] gBS+0x18 call (rcx=3,size=0x1000,...) + AllocatePool(0x1000) [ours: MISSING; feature-gated]
+ 8 call 0x575d = PvUefiRuntimeRegister(0x4e73 = PvUefiGetVariable)   [ours: line 247 PvUefiRuntimeRegister(PvUefiGetVariable), MATCHES]
+ 9 InstallMultiple  gPvUefiRuntimeProtocolGuid            [ours: 273]
+CONFIRMED NO FUNCTIONAL GAP: we DO self-register PvUefiGetVariable in Initialize (line 247) + hook
+gRT->GetVariable (218), same as the image; the ConvertPointer VAC is armed via that self-register in BOTH.
+(My earlier two functional worries -- VAC-calls-Commit, then missing-self-register -- were both wrong;
+the second I caught by reading our own line 247. Lesson reinforced: verify our source + bound by prologue.)
+REMAINING = BYTE-LEVEL ONLY for Initialize:
+ (a) add the DEBUG-ONLY VAC event (item 6) -- lane1 wants it reproduced (visible DebugPrint at SVAM).
+     Its handler is a tiny fn: DEBUG((level, "...", __func__, __LINE__)) with __LINE__ 848; format string
+     @0x6efd, __func__ @0x64b6. Decode the exact format text before adding.
+ (b) the feature-gated pool/TPL block (item 7, data_74d8): decode data_74d8 (a PCD/feature?) + the gBS+0x18
+     call (4-arg, rcx=3,0x1000) + AllocatePool(0x1000) use. Likely dead on the default config but needed
+     for byte-exactness (instructions present in .text regardless of branch).
+ (c) op ordering: image does events(1,2) then installs(3,4,5) then VAC(6) then [pool] then Register(8)
+     then Runtime(9); ours does GetVariable-hook, events, installs, Register, Runtime -- re-order to match.
+This is the 0.379 / 315-insn gap. Big byte reconstruction; meaning already matches. variants.py for the rest.
