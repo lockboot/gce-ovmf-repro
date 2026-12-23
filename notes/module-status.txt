@@ -25,7 +25,7 @@ TdTcg2Dxe               functional  U23, G31, G62 (SHA-512 linked, rejected at r
 TdxDxe                  functional  G16 revs 1-2 (SetMem64/SetMem32 buffer zeroing as in the image); 144/148, 64 B short; residue regalloc + TdxDxe.c __LINE__ offset (~50)
 TrEEAcpi                functional  G6, G60 (dual measurement); residue +12 insns block placement/regalloc in TpmMeasureAndLogData (parked)
 UiApp                   functional  no Google change of its own
-Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes
+Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; image Tcg2Dxe does not reach the fw_cfg DMA path (no MemEncryptTdxIsEnabled), ours does: a Tcg2Dxe-specific fw_cfg call or instance difference (open)
 PlatformDxe             functional  G32; own functions exact
 PvUefiRuntimeDxe        functional  G23 incl. gDS runtime mapping of the PvUefi page; own +17 after the fix; rest is shared PvUefiLib bytes (gapaudit)
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
