@@ -94,9 +94,15 @@ Review:
   already programmed into bridges.
 - **Host decides which NVMe disks the firmware uses** (G17; reproduced): Google NVMe controllers marked
   "not a boot disk" in a vendor-specific PCI capability are skipped by the NVMe driver.
-- **Boot manager picks a boot loader from disk contents** (G24; observed): GCE's UefiBootManagerLib
-  emulates shim's fallback loader, scanning every file system for a `boot.csv` and adding a boot option
-  from it; it also gates CSM boot on host switches and reads `etc/uefi-ignore-injected-kernel`.
+- **Host-enabled boot-loader selection from disk contents** (G38; reconstructed): when the host offers
+  a PvUefi feature bit, the firmware emulates shim's fallback loader: it reads `\EFI\<dir>\BOOTX64.CSV`
+  from the first EFI volume and adds a boot option at the front of BootOrder for the file named there,
+  checking only that its size and first 4000 bytes match `\EFI\BOOT\BOOTX64.EFI`; the label and load
+  options come unchecked from the CSV. Secure Boot still applies when the image loads.
+- **Host can stall and steer boot** (G24, G39; reconstructed): before starting a boot image the firmware
+  writes to I/O port 0x504 and waits for the host's answer; fw_cfg `etc/csm-boot` / `etc/disable-csm`
+  decide whether UEFI or legacy options boot; `etc/uefi-ignore-injected-kernel` switches off the legacy
+  kernel loader that runs when Secure Boot rejects a `-kernel` image.
 - **Confidential-computing detection** (G0, G10 verified): TDX detection uses a cached
   `TdIsEnabled()`, and the SEV attribute is probed from CPUID 0x8000001F and the SEV_STATUS MSR instead
   of the platform PCD.
