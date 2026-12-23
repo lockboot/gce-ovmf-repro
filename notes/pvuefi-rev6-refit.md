@@ -412,3 +412,41 @@ pool -- no functional gap, no runtime staging buffer.
        GCD-map 7 -> Register 8 -> Runtime install 9). Ours currently: gRT->GetVariable hook, events,
        installs, Register, GCD-map, Runtime -- needs the DEBUG-VAC inserted and the order matched.
    Then variants.py/fnbyname to byte-exact. No functional commit; purely the layout/structure rebuild.
+
+## STREAMOUT/IN REWRITE (user lifted deferral; TOP priority, ~8 modules) -- plan + placement
+Helper (TDVMCALL wrapper, lane5's decode, 0x52e1): append to MdePkg/Library/BaseLib/X64/TdCall.nasm AFTER
+TdCallGce (G4-style GCE BaseLib addition; target order TdCallGce 0x52a8 -> helper 0x52e1 adjacent confirms
+same object). BaseLib.inf already lists X64/TdCall.nasm (line 298); no new [Sources] needed. NO
+PvUefiLib.inf change (BaseLib linked everywhere; unreferenced -> stripped). FULL no-loss mandatory. lane3
+not involved (lane1). Signed off for the BaseLib edit.
+Helper NASM (from lane5 decode): tdcall_push_regs; rcx->r11 rdx->r12 r8->r13 r9->r14 [rsp+first]->r15;
+ xor eax; mov ecx,0xFFFFFFCC; xor r10/rbx/rsi/rdi/rdx/rbp/r8/r9; tdcall; test rax/jnz .exit; mov rax,r10;
+ mov r9,[rsp+second]; test/jz; mov [r9],r11; .exit: scrub rbx/rsi/rdi/rcx/rdx/r8/r9/r10/r11; pop_regs; ret.
+ (first_variable_on_stack_offset=0x68, second=0x70, from tdcall_push_regs' 8 pushes + 4 params + 8.)
+ Name TBD with lane5 (proposed TdVmCallGce). Declared at use-site like TdCallGce (not in BaseLib.h).
+StreamOut/In rewrite (mine): each 0x100-byte chunk = ONE __asm__ block = movdqu xmm0-15 then `call <helper>`,
+ clobber xmm0-15 + GP; so xmm0-5 (volatile ms_abi) survive to tdcall by code ordering (lane1 confirmed the
+ compiler can't intervene inside one asm stmt). tdcall state: r11=0x1E, r12=ByteCount, r13=1(out)/0(in),
+ r14=0xAD90. Match the image loop shape: Index in eax + lea(rdi,rcx,4), shadow-space zeroing, 4 callee-saved.
+BLOCKED ON lane5: (1) Arg5(r15)/Results values each caller passes, (2) target StreamOut call-site disasm
+ (arg marshalling + loop shape) to byte-match, (3) confirm helper doesn't touch xmm pre-tdcall, (4) name +
+ whether lane5 writes the NASM or I do (proposed I do, they review). Not pre-empting the NASM to avoid a
+ double-edit. PvUefiRuntimeDxeInitialize rebuild queued behind this.
+
+## STREAMOUT HELPER PLACEMENT -- must be its OWN .nasm (object-granularity stripping), NOT appended to TdCall.nasm
+Appending TdVmCallStreamGce to TdCall.nasm's shared SECTION .text regressed the clean baseline 80/30/5 ->
+59/52/4 (-21 IDENTICAL): archive linking pulls whole OBJECTS, so every module referencing TdCall/TdCallGce
+then also pulls the (unreferenced) TdVmCallStreamGce and gets bloated/shifted. lane1's "unreferenced ->
+stripped" is true only at OBJECT granularity. The image agrees: TdCall-only modules are byte-identical to
+target = they do NOT carry the helper, so it lives in a separate object.
+FIX (verified, restores 80/30/5, 34-from-target): new file MdePkg/Library/BaseLib/X64/TdVmCallStream.nasm
+(own copy of the tdcall/push/pop macros + offsets + TdVmCallStreamGce), listed in BaseLib.inf line 299 right
+AFTER X64/TdCall.nasm. Separate object -> linked (adjacent to TdCallGce via link order, matching image
+0x52a8/0x52e1) ONLY into modules that reference TdVmCallStreamGce; stripped everywhere else. Helper is
+unreferenced for now (StreamOut/In not yet rewritten) so no-loss holds; commit helper+callers together
+(lane5's rule). Uncommitted: TdVmCallStream.nasm (new) + BaseLib.inf (+1 line).
+NEXT: the StreamOut/StreamIn rewrite (lane5 sent verbatim target disasm for all 4 paths + corrections:
+explicit-register locals register UINTN Sel asm("rbx")/Dir asm("r14")/Res asm("r14"); FAST reads hoisted
+regs (mov rbx,rcx / mov r14,r8), TAIL re-materializes consts (push/pop imm); StreamIn Results store is
+direct mov r14,0x28(rsp), Direction=0 is xor r8d; scratch UINT32 at rsp+0x3c under staging). Then re-pad
+Read(167)->PortIOCall to keep PortIOCall@389 (StreamOut/In are longer now). Expect build-vs-diff iteration.
