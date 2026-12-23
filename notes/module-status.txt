@@ -18,7 +18,7 @@ PciHostBridgeDxe        functional  G36
 PeiCore                 functional  G25 revs 1-2; 308/311; residue: DEBUG if/else compiler fold, AutoGen +8 of unreferenced declarations (unrecoverable)
 PlatformPei             functional  G40 revs 1-2, G48 revs 1-2 (MMCFG adjust, aperture end 0xFEBFF000); own net -1; residue PvUefiLib bytes
 PvUefiPei               functional  G22
-QemuFwCfgAcpiPlatform   functional  G19 rev 3 (allowlist clamp, window PCD pass, descriptor parse inline); own net -84; residue library closure
+QemuFwCfgAcpiPlatform   remaining   ACPI install error path differs: ours rolls back all tables, the image continues and asserts after the loop (G19 rev 4, lane4)
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31; residue is register allocation (lane4, exact-bounds check)
