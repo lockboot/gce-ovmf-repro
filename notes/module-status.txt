@@ -21,7 +21,7 @@ QemuFwCfgAcpiPlatform   functional  G19 revs 3-7 (rev 7: out-of-line GetPciInfo 
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31, G90 (TimerLib), G91 (no 800155 DEBUG); size exact (53504), 212/216 functions exact; residue InstallAcpiTable/DriverEntry register allocation, AutoGen constructor order, library order (parked)
-TdxDxe                  functional  G16 revs 1-2 (SetMem64/SetMem32 buffer zeroing as in the image); U19/U20 (upstream AP-loop backports, AsmRelocateApMailBoxLoopStart exact); 64 B short; residue TdxDxeEntryPoint register allocation only (__LINE__ matches)
+TdxDxe                  functional  G16 revs 1-5, U19/U20; 64 B short; residue TdxDxeEntryPoint register allocation and stack colouring (image spills Features0; every slot maps to an existing local; lane4)
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
 PlatformDxe             functional  G32; own functions exact
