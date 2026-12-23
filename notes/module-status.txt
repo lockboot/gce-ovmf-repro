@@ -7,7 +7,7 @@
 #   parked      the missing source is the upstream SEV-SNP/SVSM series, carried as Google's bytes (TDX focus)
 # Maintained by the integrator.
 
-BdsDxe                  remaining   G24 revs 1-5 (incl. unable-to-boot host notify), G38, G39; CSV selection matches; residue BdsEntry +5 regalloc, __LINE__ +41, PvUefiLib StreamOut; missing: a PERF/telemetry wrapper pair in BmConnectAllDriversToAllControllers (+22), FallbackEmulationLib (G38) code gaps (GetBootInfo, FindBootCsvDirectory, CompareCsvTargetToBootLoader, ...); BmBoot.c/BdsPlatform.c drift is layout (lane3)
+BdsDxe                  remaining   G24 revs 1-5 (incl. unable-to-boot host notify), G38, G39; CSV selection matches; residue BdsEntry +5 regalloc, __LINE__ +41, PvUefiLib StreamOut; G94 PERF markers done; missing: FallbackEmulationLib (G38) code gaps (GetBootInfo, FindBootCsvDirectory, CompareCsvTargetToBootLoader, ...); BmBoot.c/BdsPlatform.c drift is layout (lane3)
 ConPlatformDxe          functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 DriverHealthManagerDxe  functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 Shell                   functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
