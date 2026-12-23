@@ -52,12 +52,13 @@ Critical:
 - **TDX shared/private page conversion rewritten** (G30; reproduced): BaseMemEncryptTdxLib retries the
   MapGPA host call itself and re-accepts pages directly instead of through the memory-accept protocol;
   this code decides how guest memory is handed to and taken back from the host.
-- **Host-visible request region** (B7; observed): PlatformPei publishes a fixed region at 0x1600000
-  (128 KiB) that DxeIpl maps shared (unencrypted) next to the GHCB; every PvUefiLib request and reply
+- **Host-visible request region** (B7; DxeIpl part reproduced, G29): PlatformPei publishes a fixed
+  region at 0x1600000 (128 KiB) that DxeIpl maps shared next to the GHCB (no SEV encryption bit, or
+  the TDX shared bit); every PvUefiLib request and reply
   crosses it.
 - **GSetup** (G20; reconstructed, not yet byte-identical): enrolls PK, KEK, db, dbx, MokList and
   MokListX from files under `EFI\Google\GSetup` on a disk, and sets up boot entries, when PK is not set.
-- **TdxDxe adds TDX features not in upstream** (G16; characterized, not byte-reproduced): at boot the
+- **TdxDxe adds TDX features not in upstream** (G16; source reconstructed, functionally equivalent): at boot the
   firmware generates a TD report, shares a buffer with the host and asks the VMM for a TD quote
   (GetQuote), then unshares and frees the buffers, so the guest keeps nothing from the round trip. It
   also turns on TDX reduced-#VE mode and topology enumeration when TD features0 offers them, and checks
@@ -98,28 +99,28 @@ As of 2026-12-23, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`)
 evidence for every row: `PATCHES.md`.
 
 ```
-Modules rebuilt from source   █████████████████████░░░░░░░░░  83 / 119  (70%)
+Modules rebuilt from source   █████████████████████░░░░░░░░░  84 / 119  (71%)
 ```
 
 The whole image already reproduces exactly: `make baseline` builds from source, takes Google's
-copy of the 36 modules below, and gets the target's sha256. Each module rebuilt from source
+copy of the 35 modules below, and gets the target's sha256. Each module rebuilt from source
 shortens that list.
 
-The 36 modules not yet rebuilt from source:
+The 35 modules not yet rebuilt from source:
 
 | Group | Modules | Status |
 |---|---|---|
 | Use PvUefiLib (Google's host-call library) | 14: PvUefiPei, PvUefiRuntimeDxe, AmdSevDxe, BdsDxe, DxeCore, PlatformDxe, PlatformPei, SecurityStubDxe, Tcg2Dxe, Tcg2Pei, UiApp, and through UefiBootManagerLib ConPlatformDxe, DriverHealthManagerDxe, Shell | PvUefiLib being reconstructed; the last three already match apart from the library list (G24) |
 | Google-only modules (GooglePkg) | 2: GSetup, TrEEAcpi | GSetup nearly done (G20); TrEEAcpi not started |
-| Upstream modules with GCE changes or a different library set | 20 | each over 90% of functions exact (CpuDxe, CpuMpPei not yet measured); TdxDxe (G16) and the ACPI loader (G19) carry large GCE additions |
+| Upstream modules with GCE changes or a different library set | 19 | each over 90% of functions exact (CpuDxe, CpuMpPei not yet measured); TdxDxe (G16) and the ACPI loader (G19) carry large GCE additions |
 
 | Area | Status |
 |---|---|
-| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 34 not-yet-matching modules (and 2 binary stand-ins, F4) gives the target's SHA-256 |
+| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 33 not-yet-matching modules (and 2 binary stand-ins, F4) gives the target's SHA-256 |
 | Base | edk2-stable202302 (`f80f052277`), 47 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
 | Toolchain | Identified and pinned: LLVM trunk of 2026-07-17 (Chromium snapshot 24-init-211), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
 | Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
-| Modules, PE level (`make compare`) | 83 of 113 built modules: 79 byte-identical, 4 XIP PEIMs identical once relocated to the target's address (PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei) |
+| Modules, PE level (`make compare`) | 84 of 113 built modules: 79 byte-identical, 5 XIP PEIMs identical once relocated to the target's address (PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei, DxeIpl) |
 | Modules, FFS level (`tools/ffscompare.py`) | 79 of 124 identical (includes the binary stand-ins below) |
 | ResetVector / SEC metadata | Byte-identical (U9, U10) |
 | Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |
