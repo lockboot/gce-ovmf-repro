@@ -77,7 +77,7 @@ but not for the trust question. See README "Security findings" for the summary.
 | G14 | gce | verified | review | PciHotPlugInitDxe takes resource-reservation hints from Google (vendor 0x1AE0) PCI bridges as well as Red Hat ones | reconstructed from target | `d1488a13fa` |
 | G15 | gce | verified | review | SmbiosPlatformDxe: SMBIOS tables from fw_cfg `etc/smbios/smbios-tables-uefi` (fallback `smbios-tables`), no PcdQemuSmbiosValidated gate; last-structure/done flags for SmbiosDxe | reconstructed from target | `bae73b0610` |
 | G16 | gce | observed | critical | TdxDxe: ~275 added lines in TdxDxe.c: fetches a TD quote from the VMM at boot (TDREPORT + GetQuote TDVMCALL via a shared buffer), enables TDX reduced-#VE mode and topology enumeration (TDCS_FIELD_CTL / TD features0), checks the VMM's x2APIC ID setup | target strings + ASSERT lines; none of it upstream | - |
-| G17 | gce | observed | review | NvmExpressDxe: `Supported` refuses Google NVMe controllers (vendor 0x1AE0) marked non-boot by a vendor-specific PCI capability (ID 9, dword+4 >= 5, dword+8 bit 0): " == Skipping NVMe disk that is not a boot disk" | target code + strings; not upstream | - |
+| G17 | gce | reproduced | review | NvmExpressDxe: `NvmExpressDriverBindingSupported` refuses Google NVMe controllers (vendor 0x1AE0) marked non-boot by a vendor-specific PCI capability (ID 9, dword+4 >= 5, bit 0 of dword+8 set), via external helper `NvmeIsNonBootDisk`: logs " == Skipping NVMe disk that is not a boot disk" (DEBUG_VERBOSE) and returns EFI_UNSUPPORTED | target code + strings; not upstream; lane3 session | `0bc972c719` |
 | U15 | backport | verified | none | `33f517445b` SmbiosDxe: pointer and buffer overflow (CodeQL) fixes | upstream 2022-11-08 Erich McMillan, in 202305 | `68b4c02da8` |
 | G18 | gce | verified | none | SmbiosDxe: handle-in-use check only after installation (Flag2); SMBIOS tables built only at the last record (Flag1) | reconstructed from target | `50fa708cd8` |
 | G19 | gce | observed | critical | QemuFwCfgAcpiPlatform: GCE ACPI loader extensions: new host commands (AddPciRootStage1/2, AddPciHoles, DumpBytes), "Compare Only" mode, PCI CRS whitelist from fw_cfg `etc/pci-crs-whitelist`, DSDT rewritten per PCI bus | target strings (InstallQemuFwCfgTables 0.44, TpmMeasureAndLogData 0.26); not upstream | - |
@@ -674,8 +674,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-23): **IDENTICAL; 36 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18; 40 after U16/U17; 36 once XIP PEIMs that match after relocation were no longer overridden: PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei were already reproduced, and only differed in the from-source FV because GenFv places them after modules of other sizes). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-23): **IDENTICAL; 35 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18; 40 after U16/U17; 36 once XIP PEIMs that match after relocation were no longer overridden: PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei were already reproduced, and only differed in the from-source FV because GenFv places them after modules of other sizes; 35 after G17). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
@@ -703,6 +703,7 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | SmbiosDxe | CodeQL overflow fixes; table publication deferred to the last record, duplicate-handle check only after installation (GCE flags) | upstream 2022-11 + GCE | none | U15, G18 |
 | Ip4Dxe | Reset-to-default frees the address arrays | upstream 2023-12 | none | U16 |
 | UefiPxeBcDxe | PixieFail fixes CVE-2023-45234/45235 present; CVE-2023-45237 (and TcpDxe's CVE-2023-45236) absent | upstream 2024-01; later fixes missing | review | U17, U-v |
+| NvmExpressDxe | `Supported` skips Google NVMe disks (vendor 0x1AE0) that a vendor-specific PCI capability marks non-boot (DEBUG_VERBOSE " == Skipping NVMe disk that is not a boot disk"); 96 added lines, helper `NvmeIsNonBootDisk` external and SysV (a static helper is inlined) | GCE | review | G17 |
 
 Open (found, not yet reproduced):
 - TdxDxe (G16): every TdxDxe.c ASSERT after line 112 is 275 lines later in the image (upstream's TdxDxe.c
@@ -719,12 +720,6 @@ Open (found, not yet reproduced):
   link order still differ, and AutoGen.c is still 117 lines longer: GCE's UefiBootManagerLib (or what it
   pulls in) lists many more PCDs. Points at a modified boot-manager library; BdsDxe has 79 differing
   functions. Security: review (boot policy code).
-- NvmExpressDxe (G17): after the NVMe class-code check, `Supported` reads the PCI header; for vendor
-  0x1AE0 with a capability list it walks the capabilities, and if a vendor-specific one (ID 9) has dword
-  +4 >= 5 and bit 0 of dword +8 set, logs " == Skipping NVMe disk that is not a boot disk" (DEBUG_BLKIO)
-  and returns EFI_UNSUPPORTED. The host thereby decides which NVMe disks the firmware will drive. 96
-  added lines before line 1110; Start/Stop/DriverEntry also differ. Security: review (boot-device policy
-  set by the host).
 - QemuFwCfgAcpiPlatform (G19): the host-driven ACPI table loader is extended with GCE commands
   (`ProcessCmdAddPciRootStage1/2`, `ProcessCmdAddPciHoles`, `ProcessCmdDumpBytes`), a "Compare Only" mode
   (`ASSERT (!EFI_ERROR (Status) || CompareOnly)`), a PCI resource whitelist read from fw_cfg

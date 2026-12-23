@@ -9,7 +9,9 @@ stack and walking each INF's [LibraryClasses] in order, ConsumedBy edges, the co
 topological sort, then reverse. Prints the resulting library order (the link order and the
 constructor call order). Hypotheses: --edge Lib:Class adds class Class to library Lib's
 [LibraryClasses] (appended), --drop Lib:Class removes one; --ctor/--noctor force whether Lib has a constructor. Lib is the
-instance BASE_NAME. --classes A,B,C replaces the module INF's [LibraryClasses] order.
+instance BASE_NAME. --classes A,B,C replaces the module INF's [LibraryClasses] order. --add-inf <path>
+adds a library instance from an INF that the module does not resolve today (e.g. a reconstructed
+GCE library), so a hypothesis can pull it in with --edge.
 """
 import os
 import re
@@ -46,6 +48,7 @@ def main():
     edk2, mdir = args[0], args[1]
     extra, force, drop = {}, {}, {}
     override = None
+    added = []
     k = 2
     while k < len(args):
         if args[k] == '--discovery':
@@ -57,6 +60,8 @@ def main():
         elif args[k] == "--drop":
             lib, cls = args[k + 1].split(":")
             drop.setdefault(lib, []).append(cls)
+        elif args[k] == "--add-inf":
+            added.append(args[k + 1])
         elif args[k] == "--classes":
             override = args[k + 1].split(",")
         elif args[k] in ("--ctor", "--noctor"):
@@ -68,10 +73,13 @@ def main():
     module_inf = os.path.join(edk2, rel, module_file)
     libs = re.findall(r"\$\(BIN_DIR\)/(\S+)/OUTPUT/\S+\.lib", mk)
     inst, info = {}, {}
-    for rel in libs:
-        d = os.path.join(edk2, os.path.dirname(rel))
-        base = os.path.basename(rel)
-        inf = os.path.join(d, base + ".inf")
+    for rel in libs + added:
+        if rel in added:
+            inf = rel
+        else:
+            d = os.path.join(edk2, os.path.dirname(rel))
+            base = os.path.basename(rel)
+            inf = os.path.join(d, base + ".inf")
         if not os.path.exists(inf):
             cands = [f for f in os.listdir(d) if f.endswith(".inf")]
             inf = next((os.path.join(d, f) for f in cands
@@ -81,7 +89,10 @@ def main():
         lc = defines.get("LIBRARY_CLASS", [""])[0].split("|")[0].strip()
         info[name] = {"classes": [c for c in classes if c not in drop.get(name, [])] + extra.get(name, []),
                       "ctor": force.get(name, "CONSTRUCTOR" in defines)}
-        inst.setdefault(lc, name)
+        if rel in added:
+            inst[lc] = name
+        else:
+            inst.setdefault(lc, name)
     _, mclasses = parse_inf(module_inf)
     if override:
         mclasses = override
