@@ -48,3 +48,31 @@ the ~14-module liborder residue has no per-module or shared-DSC fix; it needs GC
 or library INFs. Recommend parking PeiCore-389 and GSetup as this wall. liborder.py --edge
 remains the only untried avenue, but needs a concrete hypothesis about which GCE lib consumes
 which class differently.
+
+## --edge avenue TESTED (lane4, on PvUefiLib.inf -- our reconstruction, #28 in PeiCore)
+Hypothesis (lane1-coord): our GooglePkg lib INFs declare edges GCE's don't. PvUefiLib.inf sits
+right after the three null libs and G84 gave it a PerformanceLib edge, so test edge variants.
+Oracle (liborder.py, offline) on PeiCore's three null libs (baseline order Perf, OemHook, ExtraAction):
+- `--drop PvUefiLib:PerformanceLib`  -> OemHook, ExtraAction, ... , Performance (Perf to the end)
+- `--edge PvUefiLib:PeCoffExtraActionLib` -> **ExtraAction, Performance, OemHook** (ExtraAction before Perf = genorder target!)
+- `--edge PvUefiLib:ReportStatusCodeLib` -> OemHook, Performance, ReportStatusCode, ExtraAction
+
+So edges on our own INF DO move the null libs (the mechanism works). BUT the build does not confirm:
+added `PeCoffExtraActionLib` to PvUefiLib.inf [LibraryClasses], full build -> PeiCore ndiff
+389 -> **385** only (4 bytes; not a flip), gate unchanged 85/29/5 (no regression, no other module
+moved). Reverted.
+Why it fails: the image's TRUE order of the four functions, by unique-body target address, is
+[stubX, PeCoffLoaderRelocateImageExtraAction, stubY, LogPerformanceMeasurementEnabled] -- i.e. two
+SINGLE `xorl %eax,%eax; retq` stubs BRACKETING PeCoffRelocate, then LogPerf last. Our OemHookStatusCodeLibNull
+contributes TWO ADJACENT stubs (Initialize, Report); a contiguous-library reorder can never split them
+to bracket PeCoffRelocate. So the image's layout implies a different library SET/composition here (two
+distinct single-stub null libs, or OemHook not present as our two-function instance), not a mere edge on
+PvUefiLib. A single --edge cannot reproduce it.
+
+## Final conclusion (lane4)
+No lever in OUR source -- INF order, DSC order, PYTHONHASHSEED, forced constructors, or a single
+dependency edge on our GooglePkg INFs -- reproduces the image's library layout for PeiCore. The oracle
+shows edges move libraries, but the target order requires a library composition we don't have (interleaved
+single stubs). Reproducing it needs GCE's actual library INFs (their PvUefiLib/GooglePkg [LibraryClasses],
+and possibly a different OemHook/null-lib set), which we don't have. Recommend the ~14-module liborder
+residue (PeiCore-389, GSetup, SEV cluster) be recorded as FINAL wall pending GCE's BaseTools/library INFs.
