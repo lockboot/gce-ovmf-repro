@@ -39,6 +39,6 @@ CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create vi
 BootScriptExecutorDxe   parked      CcExitLib SVSM parts (U29 done)
 IoMmuDxe                parked      SEV-SNP page-state code (G30 functions exact)
 FvbServicesRuntimeDxe   parked      SEV-SNP page-state code
-Tcg2ConfigPei           parked      own code unchanged; AmdSvsmLib plus library set
-Tcg2PlatformPei         parked      own code unchanged; AmdSvsmLib plus library set
+Tcg2ConfigPei           functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
+Tcg2PlatformPei         functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 192 B short
 TpmMmioSevDecryptPei    parked      SEV-only module; SNP page-state code

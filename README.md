@@ -140,14 +140,14 @@ evidence for every row: `PATCHES.md`.
 
 <!-- progress:begin -->
 ```
-█████████████████████████████▓▓▓▓▓▓▓▓░░░
+█████████████████████████████▓▓▓▓▓▓▓▓▓░░
 █ byte-identical rebuild       86 / 119  (72%)
-▓ functionally equivalent      25 / 119  (21%)
-░ remaining                     8 / 119  (7%)   of which parked SEV-SNP/SVSM: 8
+▓ functionally equivalent      27 / 119  (23%)
+░ remaining                     6 / 119  (5%)   of which parked SEV-SNP/SVSM: 6
 ```
 
 Remaining, in progress: .  
-Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): AmdSevDxe, BootScriptExecutorDxe, FvbServicesRuntimeDxe, IoMmuDxe, SecMain, Tcg2ConfigPei, Tcg2PlatformPei, TpmMmioSevDecryptPei.  
+Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): AmdSevDxe, BootScriptExecutorDxe, FvbServicesRuntimeDxe, IoMmuDxe, SecMain, TpmMmioSevDecryptPei.  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
 
