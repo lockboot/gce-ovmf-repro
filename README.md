@@ -91,6 +91,8 @@ Review:
   measurement: TdTcg2Dxe does not re-measure the installed ACPI tables, and runtime-generated tables are
   not in MRTD. Lane3 reports the same gap was fixed in Google's Project Oak stage0 (project-oak/oak#5203;
   not verified here).
+- **Every loaded module reported to the host** (G42, G43; reconstructed): DxeCore sends each image's
+  name and load address to the hypervisor over the PvUefi interface as it loads.
 - **Host-supplied measured-boot events** (U28; upstream): PlatformPei turns fw_cfg
   `opt/org.tianocode/sp800155evt/%d` files into SP800-155 platform-ID events for the TPM event log.
 - **Host confines PCI MMIO allocation** (G36; reconstructed): PciHostBridgeDxe allocates 32-bit PCI
