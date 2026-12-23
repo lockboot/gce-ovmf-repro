@@ -41,7 +41,7 @@ rebuilt. Each item links to its ledger entry in `PATCHES.md` (Security column: c
 per-module delta log there lists every difference from upstream found so far.
 
 Critical:
-- **Secure Boot verification is delegated to the host** (B13; PvUefiLib reconstructed from source, G21). The image's
+- **Secure Boot verification is delegated to the host** (B13; reconstructed from source with PvUefiLib, G21). The image's
   `BaseCryptLib` PKCS#7, X.509 and Authenticode functions send the data to the hypervisor through
   `PvUefiLib` (I/O port 0xAD80 and a shared request buffer) and use its verdict; for Authenticode the
   guest's clock is sent along. UEFI variables are also served by the host. In the TDX threat model the
