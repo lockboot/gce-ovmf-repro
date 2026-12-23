@@ -4,7 +4,13 @@ and the per-file / per-function offset.
 
 Two sources of __LINE__ in a CLANGDWARF build:
   * DebugAssert: lea FileName->rcx; lea Expr->r8; (movl $N,%edx | pushq $N;popq %rdx); call DebugAssert.
-    FileName is the full __FILE__ path; N is __LINE__. Grouped by __FILE__ basename.
+    FileName is the embedded __FILE__ string; N is __LINE__. In this build __FILE__ is a bare
+    basename with no directory, so two source files sharing a basename (e.g. PlatformPei/IntelTdx.c
+    and library PlatformInitLib/IntelTdx.c) used to merge under 'IntelTdx.c' and misalign. Groups are
+    keyed by owning object / basename instead: built asserts by the built .map address window, target
+    asserts by their enclosing fnbound function mapped through its paired built function to that
+    function's lib (target XIP PEIMs sit at FV offsets, a different coordinate from the .map). An
+    unpaired/out-of-range address falls back to '?/<file>'.
   * DEBUG("...%a Ln%d...", __func__, __LINE__, ...): lea Fmt->rdx; lea __func__->r8; movl $0x100,%ecx;
     movl $N,%r9d; call DebugPrint. __func__ names the function; N is __LINE__. Grouped by __func__.
 
@@ -13,6 +19,7 @@ with its offset (target - built), which is how many source lines Google inserted
 
 Reuses fnbound.collect(). Usage: python3 -I tools/linemap.py <Module>[@GUIDPREFIX]
 """
+import bisect
 import importlib.util
 import os
 import re
@@ -88,7 +95,7 @@ def extract(insns, reader):
             fmt = regs.get("rdx", "")
             fn = regs.get("rcx", "")
             if line_edx is not None and 0 < line_edx < 0x20000 and fn.endswith(".c"):
-                asserts.setdefault(os.path.basename(fn), []).append((line_edx, a))
+                asserts.setdefault(fn.replace("\\", "/"), []).append((line_edx, a))
             elif line_r9d is not None and 0 < line_r9d < 0x20000 and "Ln%d" in fmt:
                 func = regs.get("r8", "")
                 if IDENT.match(func):
@@ -97,6 +104,48 @@ def extract(insns, reader):
         elif mn.startswith(("ret", "jmp")):
             win = []
     return asserts, debugs
+
+
+def filelabel(key):
+    """Readable display of a __FILE__ group key: drop the long bind-mount workspace prefix so a full
+    path shows as e.g. OvmfPkg/Library/PlatformInitLib/IntelTdx.c. Trimming only the shared prefix
+    keeps every label unique (the part after the marker is what distinguishes the files)."""
+    marker = "edk2_files_dir/"
+    i = key.rfind(marker)
+    return key[i + len(marker):] if i >= 0 else key
+
+
+def owner_fn(units):
+    """addr -> owning object (lib short name, no '.lib') from the built .map units; None outside any
+    unit. The embedded DebugAssert __FILE__ in this build is a bare basename (no directory), so the
+    .map owning object is the only thing that tells two same-basename source files apart."""
+    starts = [u[0] for u in units]
+
+    def owner(addr):
+        k = bisect.bisect_right(starts, addr) - 1
+        if 0 <= k and addr < units[k][0] + units[k][1]:
+            lib = units[k][3] or ""
+            return lib[:-4] if lib.endswith(".lib") else (lib or "?")
+        return None
+
+    return owner
+
+
+def split_by_owner(groups, owner):
+    """Regroup {file: [(line,addr)]} into {owningobj/file: [...]} so two source files sharing a
+    basename (e.g. PlatformPei/IntelTdx.c vs library PlatformInitLib/IntelTdx.c, both embedding the
+    bare string 'IntelTdx.c') stop merging. Built-map address windows classify both target and built
+    asserts -- byte-repro keeps the two layouts aligned where it matters; an address outside every
+    unit falls back to '?/<file>'. Lines within a group are re-sorted by address."""
+    out = {}
+    for f, lst in groups.items():
+        base = f.rsplit("/", 1)[-1]
+        for line, a in lst:
+            lib = owner(a)
+            out.setdefault(f"{lib}/{base}" if lib else f"?/{base}", []).append((line, a))
+    for lst in out.values():
+        lst.sort(key=lambda x: x[1])
+    return out
 
 
 def diff_group(tlist, blist):
@@ -120,16 +169,34 @@ def main():
     d = fb.collect(mod, args.get("SNAP"), args.get("FD"))
     ta, td = extract(d["tins"], d["treader"])
     ba, bd = extract(d["bins"], d["breader"])
+    # Built asserts: classify by built-map address window. Target asserts: XIP PEIMs sit at FV
+    # offsets, a different coordinate from the built .map, so classify by the enclosing TARGET
+    # function (fnbound boundaries) mapped through its paired BUILT function to that function's lib.
+    owner_b = owner_fn(d["units"])
+    name2lib = {u[2]: (u[3][:-4] if u[3].endswith(".lib") else (u[3] or "?")) for u in d["units"]}
+    trows = sorted(d["rows"], key=lambda r: r[0])
+    tstarts = [r[0] for r in trows]
+
+    def owner_t(addr):
+        k = bisect.bisect_right(tstarts, addr) - 1
+        if 0 <= k and addr < trows[k][1]:
+            return name2lib.get(trows[k][3])
+        return None
+
+    ta, ba = split_by_owner(ta, owner_t), split_by_owner(ba, owner_b)
 
     print(f"# linemap {mod}  (__LINE__ embedded in the image vs our build)")
-    print("## ASSERT __FILE__ groups (DebugAssert):")
-    for f in sorted(set(ta) | set(ba)):
+    print("## ASSERT groups (DebugAssert, keyed by owning object / __FILE__):")
+    keys = sorted(set(ta) | set(ba))
+    labels = {k: filelabel(k) for k in keys}
+    width = min(max((len(v) for v in labels.values()), default=0), 60)
+    for f in keys:
         tl, bl = ta.get(f, []), ba.get(f, [])
         res = diff_group(tl, bl)
         tag = "match" if res is None else (
             f"first divergence: target Ln{res[1]} vs built Ln{res[2]} (offset {res[0]:+d})"
             if res[0] is not None else f"count differs ({len(tl)} target / {len(bl)} built)")
-        print(f"  {f:28} {len(tl):3} target / {len(bl):3} built asserts  {tag}")
+        print(f"  {labels[f]:{width}} {len(tl):3} target / {len(bl):3} built asserts  {tag}")
     print("## DEBUG '%a Ln%d' groups (by __func__):")
     rows = []
     for fn in sorted(set(td) | set(bd)):
