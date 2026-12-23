@@ -46,19 +46,19 @@ evidence for every row: `PATCHES.md`.
 
 <!-- progress:begin -->
 ```
-██████████████████████████████▓▓▓▓▓▓▓▓▓░
+██████████████████████████████▓▓▓▓▓▓▓▓▓▓
 █ byte-identical rebuild       90 / 119  (76%)
-▓ functionally equivalent      26 / 119  (22%)
-░ remaining                     3 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      28 / 119  (24%)
+░ remaining                     1 / 119  (1%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: BdsDxe, CpuDxe 1A1E4886, CpuMpPei EDADEB9D.  
+Remaining, in progress: BdsDxe.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
 
 <!-- metrics:begin -->
-Not yet byte-identical: 29 modules, **1312847** differing bytes (+850), **229** of 10082 functions not exact (=) (as of 2026-12-23T19:42Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
+Not yet byte-identical: 29 modules, **1340670** differing bytes (+27823), **230** of 10082 functions not exact (+1) (as of 2026-12-23T19:53Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
 <!-- metrics:end -->
 
 **Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
