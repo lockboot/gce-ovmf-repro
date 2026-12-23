@@ -144,13 +144,13 @@ evidence for every row: `PATCHES.md`.
 
 <!-- progress:begin -->
 ```
-█████████████████████████████▓▓▓▓▓▓▓▓▓▓░
+█████████████████████████████▓▓▓▓▓▓▓▓▓▓▓
 █ byte-identical rebuild       86 / 119  (72%)
-▓ functionally equivalent      31 / 119  (26%)
-░ remaining                     2 / 119  (2%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      32 / 119  (27%)
+░ remaining                     1 / 119  (1%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: AmdSevDxe, PlatformPei.  
+Remaining, in progress: PlatformPei.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->

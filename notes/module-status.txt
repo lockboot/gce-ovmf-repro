@@ -32,7 +32,7 @@ CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVS
 CpuDxe@6490F1C5         functional  single-processor copy; G51-G53 logic, no SVSM
 
 
-AmdSevDxe               remaining   KVM live-migration (SevLiveMigrationEnabled) missing (lane5); SNP page-state fixed (G47 rev 2)
+AmdSevDxe               functional  G70 live-migration variable, SNP page-state (G47 rev 2); own net -2; residue PvUefiLib bytes
 SecMain                 functional  SVSM discovery, CAA MSR filter, SNP page-state via AmdSvsmLib (U51, U59, U60-U63); 274/282
 CpuMpPei@EDADEB9D       functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50)
 CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47)
