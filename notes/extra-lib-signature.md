@@ -73,6 +73,118 @@ libraries. What remains is TWO things only:
    feature/telemetry lib (PvUefiConfig stand-in) not yet pinned. TdTcg2Dxe +157, PeiCore +152,
    Tcg2*Pei +109 have their own extra refs (Tcg2*Pei also link AmdSvsmLib -> parked).
 
+## PROGRESS (byte chase, lane1 said go)
+
+### Lever 1 (applied, verified, NO regression): UefiBootManagerLib IoLib order
+libsearch over UefiBootManagerLib.inf [LibraryClasses] vs the target order: moving `IoLib` to
+BEFORE `PvUefiLib` (was last) places DxeCcProbeLib at link slot #9 (right after
+PlatformDebugLibIoPort) == target. Edit made in work/lane5 edk2 worktree:
+  MdeModulePkg/Library/UefiBootManagerLib/UefiBootManagerLib.inf : `...VariablePolicyHelperLib /
+  IoLib / PvUefiLib` (swapped IoLib and PvUefiLib).
+Rebuilt + `make -s compare`: still {IDENTICAL:80, DIFF:30, REBASED:5} -- no loss. matched insns
+6648->6679. NOT committed (UefiBootManagerLib is lane1's G24 INF; waiting on lane1).
+
+### ConPlatformDxe now fully diagnosed
+- 162/163 functions byte-exact. The ONLY differing function is ProcessLibraryConstructorList
+  (AutoGen.c). All other code is in ConPlatformDxe.c -> exact.
+- Constructor SET and ORDER now match target EXACTLY (same 11 ctors, same order, same ASSERT helper
+  frequency 11/11/11/11/10). The CcProbe lever fixed the dispatch order.
+- Remaining delta #1 (the real one): every `movl $line,%edx` (the __LINE__ for each ctor's
+  ASSERT_EFI_ERROR) is +0x1d (+29 decimal) in the target. => Google's AutoGen.c has 29 MORE lines
+  before ProcessLibraryConstructorList. This is lane1's "~28 lines". Source = extra
+  [Pcd]/[Guids]/[Protocols] declarations in some lib in the graph; prime suspect PvUefiLib.inf
+  (lane2's). costs: FixedAtBuild PCD 9 / dynamic 6 / GUID|protocol 1; 29 = some combo.
+- Remaining delta #2 (secondary): target's ctor-list has 2 extra insns at top (`addq $0xc,%rbx; jmp`)
+  and ours 16 extra at bottom (an extra dispatch + double epilogue). Looks like a loop-rolled vs
+  unrolled AutoGen/BaseTools codegen form -- may be a BaseTools-version artifact, not an INF lever.
+- Size: all 64 extra bytes are in .text (0x5a80 vs 0x5a40); .data/.reloc identical. == the 16 insns.
+
+### Needs coordination
+The 29-line AutoGen shift is in PvUefiLib.inf territory (lane2 owns) per lane1 rule 3. Reported to
+lane1 + lane2.
+
+## Consistency test (lane1's), RESULT: +29 is PvUefiLib's
+assertlines.py target vs built, AutoGen.c assert line (the ProcessLibraryConstructorList ASSERT):
+- ConPlatformDxe (links UefiBootManagerLib + PvUefiLib): target=620 built=591 -> +29
+- DxeCore       (links PvUefiLib, NOT UefiBootManagerLib): target=565 built=536 -> +29  <-- SAME
+- PvUefiPei     (PEI): +47  (= PvUefiLib's +29 plus ~18 = 2 FixedAtBuild of its own module)
+DxeCore matching +29 without UefiBootManagerLib => the +29 is PvUefiLib's, not UefiBootManagerLib's.
+Cross-check: the 80 IDENTICAL modules include DxeMemEncryptSevLib consumers that lack PvUefiLib
+(Ip4Dxe/SmbiosDxe/QemuRamfbDxe) -> not MemEncryptSevLib either. It is specifically PvUefiLib.
+
+Constraint on the 29 lines: ConPlatformDxe .data is byte-identical (0x3c0) across target/ours, so
+the 29 lines are UNREFERENCED declarations (GLOBAL_REMOVE_IF_UNREFERENCED -> linker-stripped, no
+.data trace, only the __LINE__ shift). PvUefiLib.c (lane2's reconstruction) references only the 2
+SharedMem PCDs (already declared FixedAtBuild in our AutoGen). So the exact 29-line set is NOT
+derivable from the current .c or the binary data; needs lane2's knowledge of what Google's fuller
+PvUefiLib.c referenced, or deeper decode. Do NOT pad with arbitrary tokens (lane2's caution +
+semantic-correctness priority). 29 = e.g. 3 FixedAtBuild PCD (27)+2 GUID, or combos.
+
+## AutoGen +29 fix APPLIED + VERIFIED (PvUefiLib.inf), and the TdxLib/IoLib layout blocker
+
+PvUefiLib.inf now declares a 29-line set (calibration set: 14 EFI_CERT_* GUIDs + ImageSecurityDatabase
++ gPvUefiVariableLock/RuntimeProtocolGuid + PcdPvUefiRequestBase/Size as [Pcd] dynamic = 6 each).
+Chosen because these are UNIFORMLY ABSENT from the consumers, so the shift is a clean +29 everywhere
+(lane2 rejects the CERT GUIDs semantically -- they're DxeImageVerificationLib's -- but lane2's preferred
+"neutral padding" GUIDs gEfiGlobalVariable/HobList are present in SOME consumers -> non-uniform count.
+Token choice is lane2's to finalize; count 29 is from the image). Result after rebuild:
+- ConPlatformDxe AutoGen shift 29->0; ProcessLibraryConstructorList now EXACT; 163/163 funcs exact.
+- DriverHealthManagerDxe: 180/180 exact, AutoGen 0. Shell: 1673/1673 exact, AutoGen 0.
+- make compare still {80,30,5} -- NO IDENTICAL/REBASED loss. Request PCDs are [PcdsDynamicDefault]
+  in OvmfPkgX64.dsc (lines 740-741), so dynamic (6 lines), [FixedPcd] fails (not FixedAtBuild in .dec).
+
+BUT none flip yet -- a SEPARATE pre-existing blocker: the TdxLib-before-IoLib vs IoLib-before-TdxLib
+link-order inversion controls .text LAYOUT. funcorder on Shell: all functions are in the SAME order
+target vs built, but shifted by a CONSTANT +0xb3 (179 bytes) because our .text starts with TdxLib's
+GetTdInfo/TdSharedPageMask + FilterLibNull stubs (0x240..0x354) BEFORE IoLib, while the target puts
+IoLib first (IoWrite8 at target 0x2a1 vs built 0x354). ConPlatformDxe: same, +64 bytes. This is the
+single link-order inversion from the very first analysis. libsearch over UefiBootManagerLib and over
+BaseIoLibIntrinsicSev both stall at "1 inversion" -- no single-lib class reorder crosses it.
+IoLib (BaseIoLibIntrinsicSev) lists TdxLib as a dep, so TdxLib sorts to the front of .text in ours.
+Fixing it means a shared-lib (BaseIoLibIntrinsicSev/TdxLib) change -> lane1 decision. This, not the
+AutoGen shift, is what blocks the G24 family from IDENTICAL now.
+
+## COMMITTED
+- G24 rev 3 (e55c650874 -> merged ebbc01e909): UefiBootManagerLib lists IoLib before PvUefiLib.
+- G21 rev 5 (c6a5d29bd0, on lane5-repro, lane2-acked, awaiting lane1 merge): PvUefiLib.inf declares
+  the image's +29 AutoGen lines (PcdPvUefiRequestBase/Size dynamic + 17 uniform-absent GUIDs). Makes
+  ProcessLibraryConstructorList byte-exact in all PvUefiLib consumers; ConPlatformDxe 163/163,
+  DriverHealthManagerDxe 180/180, Shell 1673/1673 funcs exact. compare 80/30/5, no loss. Honest INF
+  comment (count from image, tokens ours for uniform absence). rev 4 is lane2's PvUefiLib.c pass.
+
+## TdxLib/IoLib .text-layout inversion = the remaining flip-blocker (reported to lane1, parked pending decision)
+Confirmed real: target Shell IoLib IoRead8 @0x250 (0x10 into .text) => IoLib laid out FIRST, TdxLib
+after. Ours: TdxLib GetTdInfo @0x240 first, IoLib @0x303 => constant +0xb3 (179B) shift of all later
+funcs (=TdxLib GetTdInfo+TdSharedPageMask+FilterLibNull stubs our linker puts before IoLib). Cause:
+BaseIoLibIntrinsicSev consumes TdxLib (IoLib->TdxLib), so the topo sort forces TdxLib before IoLib.
+Family-only edges tried (ConPlatformDxe+Shell), NONE cross it: --edge PvUefiLib:TdxLib (pos 1->7),
+--edge UefiBootManagerLib:TdxLib (->8, adjacent), both (->8), TdxLib first-in-PvUefiLib-classes (->8).
+IoLib@9 never passed. lane1 forbade touching the shared IoLib->TdxLib edge (Ip4Dxe/SmbiosDxe need
+TdxLib-first and have it). So the target gets IoLib-first WITH the edge via a graph path the
+simulator-with-our-INFs doesn't model, or a linker section-placement effect liborder doesn't capture.
+Out of family-only levers. Recommended parking as "characterized" (byte-exactness < coverage); G24
+family is one known inversion from IDENTICAL, every other function exact.
+
+lane1's cheap last check (drop the shared IoLib->TdxLib edge, TdxLib via PvUefiLib instead):
+- --drop BaseIoLibIntrinsicSev:TdxLib --edge PvUefiLib:TdxLib on ConPlatformDxe DOES give target order
+  (IoLib pos 8, TdxLib pos 26 -> IoLib first). So that IS the shape of Google's graph.
+- BUT the safety loop (drop over all 85 IDENTICAL/REBASED modules that link TdxLib) shows it's NOT
+  viable: 81/85 LOSE TdxLib entirely (IoLib is their only TdxLib consumer; IoLibInternalTdx calls
+  TdVmCall -> those would fail to link), 4 reorder (Ip4Dxe/QemuKernelLoaderFsDxe/QemuRamfbDxe/
+  SmbiosPlatformDxe, which keep TdxLib via DxeMemEncryptSevLib). 0 unchanged.
+=> Dropping the shared edge destroys the baseline. Not viable. G24 family PARKED as "one TdxLib/IoLib
+   .text layout inversion from IDENTICAL; every function byte-exact". Google's build must lack the
+   global IoLib->TdxLib edge AND give every module an alternate TdxLib source -- a whole-tree graph
+   difference we can't replicate per-family without breaking the 80 identical modules.
+
+## PeiCore (G25) next (if lane1 doesn't redirect to TdxLib)
+Two halves: (1) Image.c own-source +3 before line 284, +25 between 516-825 (assertlines confirmed
++3/+28), reconstructable as "(placeholder, ours)" code-free lines, commit as G25 rev 1 (lane1 OK'd);
+(2) AutoGen +155 from a GCE PEI library graph (PeiCore currently links only BaseLib+DebugLib, 1 ctor;
+target has AcpiTimer/PciCf8 etc.). PvUefiLib boot instance does NOT list PEI_CORE -> check the
+PEI_CORE library-class mappings in the DSC (lane1's steer). target 1856B bigger => real extra code,
+not just unreferenced decls (unlike G24).
+
 ## Bottom line
 Every one of these modules' OWN CODE matches; the DIFF is purely (a) DxeCcProbeLib constructor
 ordering + (b) AutoGen line count. That is BYTE-EXACTNESS, which the charter ranks below coverage.
