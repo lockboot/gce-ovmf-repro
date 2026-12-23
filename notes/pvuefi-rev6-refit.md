@@ -398,3 +398,17 @@ REMAINING = BYTE-LEVEL ONLY for Initialize:
  (c) op ordering: image does events(1,2) then installs(3,4,5) then VAC(6) then [pool] then Register(8)
      then Runtime(9); ours does GetVariable-hook, events, installs, Register, Runtime -- re-order to match.
 This is the 0.379 / 315-insn gap. Big byte reconstruction; meaning already matches. variants.py for the rest.
+
+## ITEM 7 RESOLVED (lane1 was right) -- it's the G23 GCD block, NOT a pool. No functional add.
+0x90d0 = gDS (DxeServicesTableLib). So the "+0x18" call = gDS->AddMemorySpace(EfiGcdMemoryTypeMemoryMappedIo
+=3, SharedBase, 0x1000, caps) and the "+0x40" I misread as AllocatePool = gDS->SetMemorySpaceAttributes
+(SharedBase, 0x1000, EFI_MEMORY_RUNTIME|UC). data_74d8 = SharedBase (the `if (SharedBase != 0)` guard @0x5c43).
+Our source ALREADY has this exact block: PvUefiRuntimeDxe.c lines 251-266 (G23 rev: gDS AddMemorySpace +
+SetMemorySpaceAttributes, SharedBase!=0 guard, EFI_MEMORY_RUNTIME|UC). So item 7 is NOT missing and NOT a
+pool -- no functional gap, no runtime staging buffer.
+=> Initialize byte rebuild needs NO new functional code. Remaining = byte-level only:
+   (a) add the DEBUG-ONLY VirtualAddressChange event (item 6; handler = DebugPrint, __LINE__ 848), and
+   (c) REORDER our Initialize to the image's op sequence (events 1,2 -> installs 3,4,5 -> DEBUG-VAC 6 ->
+       GCD-map 7 -> Register 8 -> Runtime install 9). Ours currently: gRT->GetVariable hook, events,
+       installs, Register, GCD-map, Runtime -- needs the DEBUG-VAC inserted and the order matched.
+   Then variants.py/fnbyname to byte-exact. No functional commit; purely the layout/structure rebuild.
