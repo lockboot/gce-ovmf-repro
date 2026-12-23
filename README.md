@@ -92,6 +92,11 @@ Review:
   measurement: TdTcg2Dxe does not re-measure the installed ACPI tables, and runtime-generated tables are
   not in MRTD. Lane3 reports the same gap was fixed in Google's Project Oak stage0 (project-oak/oak#5203;
   not verified here).
+- **The host decides which TPM measurements happen** (G46; reconstructed, policy exact): Tcg2Dxe
+  checks whether the host supplied a firmware version (PvUefi variable FirmwareVersion). If it did, PCR0
+  firmware-blob and POST-code events are skipped; if not, everything except GPT, PCRs above 6, the CRTM
+  version and boot applications on PCR4 is skipped. Skipped events still return success. (This is the
+  TPM path; the TDX RTMR path is TdTcg2Dxe.)
 - **Every loaded module reported to the host** (G42, G43; reconstructed): DxeCore sends each image's
   name and load address to the hypervisor over the PvUefi interface as it loads.
 - **Host-supplied measured-boot events** (U28; upstream): PlatformPei turns fw_cfg
@@ -133,11 +138,11 @@ evidence for every row: `PATCHES.md`.
 ```
 █████████████████████████████▓▓▓▓▓▓▓░░░░
 █ byte-identical rebuild       85 / 119  (71%)
-▓ functionally equivalent      21 / 119  (18%)
-░ remaining                    13 / 119  (11%)   of which parked SEV-SNP/SVSM: 10
+▓ functionally equivalent      22 / 119  (18%)
+░ remaining                    12 / 119  (10%)   of which parked SEV-SNP/SVSM: 10
 ```
 
-Remaining, in progress: PlatformDxe, PvUefiRuntimeDxe, Tcg2Dxe.  
+Remaining, in progress: PlatformDxe, PvUefiRuntimeDxe.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): AmdSevDxe, BootScriptExecutorDxe, FvbServicesRuntimeDxe, IoMmuDxe, SecMain, Tcg2ConfigPei, Tcg2PlatformPei, TpmMmioSevDecryptPei, CpuMpPei EDADEB9D, CpuDxe 1A1E4886.  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
