@@ -16,7 +16,7 @@ GSetup                  functional  G20 revs 1-5; all 15 app functions byte-exac
 LegacyBiosDxe           functional  G37 revs 1-4; every function exact, .data identical; remaining diff is call displacements from library .text order (parked class)
 PeiCore                 functional  G25 revs 1-3 (duplicated PEIM load DEBUG, AutoGen placeholders); size exact, one register-move difference in the second DEBUG (image loads *EntryPoint via rdi); remaining diff is library order (parked class)
 PlatformPei             functional  G40 revs 1-3 (rev 3: FixedPcdGet64 shared-mem PCDs), G48 revs 1-2 (MMCFG adjust, aperture end 0xFEBFF000); IntelTdxInitialize has the same six ASSERT_RETURN_ERROR checks as the image (lane3); residue DebugAssert gating emitted out of line in the image (no extra DEBUG; lane3), code-free preamble +2 __LINE__, register allocation; residue PvUefiLib bytes
-PvUefiPei               remaining   G22; PvUefiLib variable functions done (SetMode, SetVariable, QueryVariableInfo, RegisterLockedVariable) except the image's PEI GetVariable (240 insns, fuller fetch with two host round-trips; lane5, after the PvUefiLib.c reorder)
+PvUefiPei               functional  G22; PvUefiLib variable functions all present (the +113 PEI GetVariable gap was a gapaudit window merging GetVariable 0x89cb7d-0x89cd58 with GetNextVariableName; lane5); residue GetVariable/GetNextVariableName null-check form, PvUefiCall +21 (GONE_VIRTUAL, 4c), PvUefiReadFeatures +4
 QemuFwCfgAcpiPlatform   functional  G19 revs 3-7 (rev 7: out-of-line GetPciInfo with growing buffer, upstream rollback, Stage1/2 and DumpBytes as in the image); 48064 vs 48000; residue register allocation/block placement (gapaudit net -16, closure 0); Size < 0x21 check meaning undecoded
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
@@ -25,7 +25,7 @@ TdxDxe                  functional  G16 revs 1-2 (SetMem64/SetMem32 buffer zeroi
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
 PlatformDxe             functional  G32; own functions exact
-PvUefiRuntimeDxe        remaining   G23; KernelPageTablesEnabled VirtualAddressChange thunk done; missing: the RuntimeProtocol's three methods (image has Commit + two more, ours one stub) with their state machine and helpers, the VariableLock forwarder, Initialize operation order and gRT via SystemTable->RuntimeServices (lane5, 3 commits: behaviour, protocol, layout); DEBUG-only VirtualAddressChange event
+PvUefiRuntimeDxe        remaining   G23; thunk, Initialize order, runtime protocol (5 methods) done; missing: the per-module FixedAtBuild values (shared-mem base 0 so the GCD mapping is skipped, and the BOOLEAN gating Commit) (lane5, next); then bytes: .bss order, Query/Export/RegisterEntry bodies, layout
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
 CpuDxe@6490F1C5         functional  single-processor copy; G51-G53; real AmdSvsmLib as in the image (G47 rev 3)
 
