@@ -31,7 +31,23 @@ asmdiff insn counts (target vs built):
   - ConPlatformDxe      6758 / 6774   (ours +16)
   - DriverHealthManagerDxe 8774 / 8790 (ours +16)
 
-## Finding 3 (the real lever): target lacks two libraries our build links
+## RETRACTED Finding 3 (was: target lacks two libraries) -- WRONG
+
+Retracted after lane1's consistency check. funcorder does NOT place functions under 5
+instructions ("they match anywhere"), and the filter stubs (FilterBeforeIoRead = 3 bytes) and
+GetDebugPrintErrorLevel (7 bytes) are all tiny, so their `t: none` meant "unplaceable", NOT
+"absent from target". Evidence: the linker maps (which list every symbol regardless of size) show
+FilterBeforeIoRead / GetDebugPrintErrorLevel present in BOTH byte-IDENTICAL IoLib consumers
+(SmbiosPlatformDxe @0x240/0x1adf, QemuRamfbDxe, VirtioBlkDxe) AND the G24-family modules
+(ConPlatformDxe @0x2f3/0x1344, PciHostBridgeDxe @0x240/0x21bc). So Google's IoLib and
+DebugPrintErrorLevelLib match ours globally; there is NO missing-library difference and nothing to
+"remove" in a scratch build. (Map provenance, corrected by lane1: the google3/blaze-out
+paths are NOT blob stand-ins. Our Makefile builds at Google's fixed workspace path
+(WS := /build/work/<hash>/google3/blaze-out/...) on purpose, because the path leaks into the
+binaries; extract-blobs.py now extracts only Csm16. So those .lib files are built from our source,
+and the funcorder --libs order comparison is our genuine build order.)
+
+## Finding 3' (superseded text kept for the record): target lacks two libraries our build links
 
 `funcorder.py` (non --libs) shows these OUR symbols map to `t: none` (absent from the target):
   - RegisterFilterLib -> FilterLibNull: FilterBeforeIoRead/AfterIoRead/.../MsrRead... (~16 stubs)
@@ -58,3 +74,31 @@ Do NOT touch BaseTools. In a scratch build, (a) resolve RegisterFilterLib so IoL
 calls / pulls no FilterLibNull, and (b) resolve DebugPrintErrorLevelLib to the Null instance; then
 re-run `funcorder.py --libs` on all 4 and `make compare` for no loss across the 86 identical
 modules. Both are shared-library/DSC changes (B-rows) -> lane1's call before building.
+
+## Findings 4-6 (encounter-order probe + tool reliability)
+
+4. NO extra code. gapaudit ConPlatformDxe and DriverHealthManagerDxe: net +0 (5365/5365), own t/b both 0.
+   The asmdiff "+16" is a raw llvm-objdump artifact (data-in-.text / alignment), NOT source code.
+   All 4 modules are genuinely pure link-order.
+
+5. The G24 family (ConPlatform/DriverHealth/Shell) all link UefiBootManagerLib, whose GCE additions
+   (IoLib, PvUefiLib; commit a6f7c426cb) sit LAST in [LibraryClasses]. PvUefiLib pulls a SEV/CPU
+   cluster (DxeMemEncryptSevLib, CcExitLib, AmdSvsmLib, BaseXApicX2ApicLib, BaseUefiCpuLib...) that
+   emits NO code in these modules (hence gapaudit +0) but are graph nodes. Restricted to the
+   target's placeable library set, the ConPlatformDxe difference is a SINGLE adjacent transposition:
+   target BaseIoLibIntrinsicSev,TdxLib,...  vs  ours TdxLib,BaseIoLibIntrinsicSev,... (rest identical).
+
+6. TOOL RELIABILITY CAVEAT (important): tools/liborder.py does NOT faithfully reproduce BaseTools'
+   order. For byte-IDENTICAL SmbiosPlatformDxe (whose actual order == target), the linker MAP and
+   funcorder agree that MemEncryptTdxLib sits early (right after IoLib), but liborder predicts it at
+   position 20 -- off by ~16. So liborder's hypothesis flags (--ctor/--drop/--classes/--lib-classes,
+   the last added this session) are DIRECTIONAL only; do not trust them for the exact fix. funcorder
+   is the more reliable of the two (it roughly reproduces the byte-identical module's map order).
+
+## Conclusion / recommended path
+
+Offline simulation cannot reliably pin the fix. The reliable method is build-and-compare-bytes.
+The G24-family inversion most likely rides on a shared-library property (TdxLib: does Google's
+TdxLib carry a library CONSTRUCTOR? ours does not, and forcing one is the ONLY lever that moved
+TdxLib in simulation, though it overshot). That is lane2's shared-lib territory + a full
+work/compare-main.txt no-loss check. Hand the shared-lib decision to lane1/lane2 before any build.
