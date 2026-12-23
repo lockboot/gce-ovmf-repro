@@ -181,3 +181,6 @@ INF level at all. Recommend pausing G24-family reorder attempts until it is unde
     (not pure order). RECOMMEND: deprioritize the G24 family as not cheaply byte-fixable; reproducing
     it would need Google's exact per-INF [LibraryClasses] declaration order across several shared
     libs, for which we have no image evidence.
+
+
+See also notes/liborder-basetools-sort-2026-12-23.md (lane4: Kahn sort read, PYTHONHASHSEED, DSC order and INF order ruled out on the PeiCore three-library oracle).
