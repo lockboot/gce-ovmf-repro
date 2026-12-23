@@ -31,8 +31,8 @@ CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVS
 
 AmdSevDxe               functional  G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
 SecMain                 functional  U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
-CpuMpPei@EDADEB9D       remaining   multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50); missing: MpInitLib X64/AmdSev.c SevSnpCreateSaveArea (210 insns, no match) and SevSnpCreateAP differ from the image (lane4)
-CpuDxe@1A1E4886         remaining   multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47); missing: MpInitLib X64/AmdSev.c SevSnpCreateSaveArea (210 insns, no match) and SevSnpCreateAP differ from the image (lane4)
+CpuMpPei@EDADEB9D       remaining   multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50); U65/U66 SevSnpCreateSaveArea reuse + erratum done; missing: SevSnpCreateAP (known-APIC-ID path) (lane4)
+CpuDxe@1A1E4886         remaining   multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47); U65/U66 SevSnpCreateSaveArea reuse + erratum done; missing: SevSnpCreateAP (known-APIC-ID path) (lane4)
 IoMmuDxe                functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
 FvbServicesRuntimeDxe   functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +30, library bytes
 Tcg2ConfigPei           functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
