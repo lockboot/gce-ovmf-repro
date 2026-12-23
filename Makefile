@@ -60,7 +60,7 @@ RUN = docker run --rm -u $(shell id -u):$(shell id -g) \
 	-e WORKSPACE=$(WS) -e CLANG_BIN=$(CLANG_BIN) -e HOME=/tmp $(NASM_ENV) \
 	-e SOURCE_DATE_EPOCH=1736499600 $(IMAGE)
 
-.PHONY: image image-ci basetools blobs genfv build baseline progress compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
+.PHONY: image image-ci basetools blobs genfv build genmake baseline progress compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
 
 image:
 	docker build -t $(IMAGE) .
@@ -99,6 +99,14 @@ build: basetools blobs
 progress:
 	python3 -I tools/compare.py $(TARGET_FD) $(OUT) > $(OUT)/compare.txt
 	python3 -I tools/progress.py $(OUT)/compare.txt --write README.md
+
+# AutoGen + makefile generation only (no compile): writes each module's
+# OUTPUT/static_library_files.lst (the real link order) in ~seconds. Oracle for
+# tools/genorder.py. CLEAN=1 wipes Build first for a from-scratch order.
+genmake: basetools blobs
+	$(if $(filter 1,$(CLEAN)),rm -rf edk2/Build/OvmfX64)
+	$(RUN) bash -c '. ./edksetup.sh BaseTools >/dev/null && build genmake -q -n $(shell nproc) -t CLANGDWARF -a X64 -b DEBUG \
+		-p $(DSC) $(DEFINES)'
 
 compare:
 	python3 -I tools/compare.py $(TARGET_FD) $(OUT)
