@@ -62,3 +62,6 @@ UiApp 16, PlatformPei 15, CpuMpPei@EDADEB9D 14, CpuDxe@1A1E4886 14, SecurityStub
 Tcg2Dxe 8, QemuFwCfg 5, PvUefiRuntimeDxe 5, PvUefiPei 5, CpuMpPei@280251C4 5, SecMain 4, PlatformDxe
 4, PeiCore 4, IoMmuDxe 4, AmdSevDxe 4, TdTcg2Dxe 3, LegacyBiosDxe 3, FvbServicesRuntimeDxe 3,
 ConPlatformDxe 3 (noise), TdxDxe 2, Tcg2PlatformPei 2, Tcg2ConfigPei 2, TpmMmioSevDecryptPei 1.
+- ShadowMicrocodePatchByPcd, PlatformGetFirstNonAddressCB: contradicted by IDENTICAL modules (lane4).
+- MtrrLibGetCompatibleTypes: byte-exact per gapaudit in CpuDxe and PlatformPei; flagged on a frameless fragment (lane4).
+- TdxDxe AlterAcpiTable: target has 27 calls like ours; fragment artefact (lane4).
