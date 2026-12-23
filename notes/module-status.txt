@@ -27,7 +27,7 @@ TrEEAcpi                functional  G6 (.asl and own .c functions byte-exact; li
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46 measured-boot gate
 PlatformDxe             functional  G32; own functions exact
-PvUefiRuntimeDxe        remaining   MISSING (gap audit): gDS mapping of the PvUefi page in PvUefiRuntimeDxeInitialize; PvUefiQueryVariableInfo +57
+PvUefiRuntimeDxe        functional  G23 incl. gDS runtime mapping of the PvUefi page; own +17 after the fix; rest is shared PvUefiLib bytes (gapaudit)
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
 CpuDxe@6490F1C5         functional  single-processor copy; G51-G53 logic, no SVSM
 
