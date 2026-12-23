@@ -14,7 +14,6 @@ Shell                   functional  every function exact; one TdxLib/IoLib .text
 DxeCore                 functional  G43 module-load reporting
 GSetup                  functional  G20
 LegacyBiosDxe           functional  G37 revs 1-3; 255/256 effective; LegacyBiosInt86 is scheduling only (IVT base hoisted into r15 in the image; no meaning difference, variants checked)
-PciHostBridgeDxe        functional  G36
 PeiCore                 functional  G25 revs 1-2; 308/311; residue: DEBUG if/else compiler fold, AutoGen +8 of unreferenced declarations (unrecoverable)
 PlatformPei             functional  G40 revs 1-2, G48 revs 1-2 (MMCFG adjust, aperture end 0xFEBFF000); own net -1; residue PvUefiLib bytes
 PvUefiPei               functional  G22
