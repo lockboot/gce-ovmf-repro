@@ -21,7 +21,7 @@ QemuFwCfgAcpiPlatform   functional  G19 revs 3-4 (allowlist clamp, window PCDs, 
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31, G90 (TimerLib), G62 withdrawn; all code present (gapaudit net 0); remaining diff is library order (emergent, parked) and +64 B
-TdxDxe                  functional  G16 revs 1-2 (SetMem64/SetMem32 buffer zeroing as in the image); 144/148, 64 B short; residue regalloc + TdxDxe.c __LINE__ offset (~50)
+TdxDxe                  functional  G16 revs 1-2 (SetMem64/SetMem32 buffer zeroing as in the image); U19/U20 (upstream AP-loop backports, AsmRelocateApMailBoxLoopStart exact); 64 B short; residue TdxDxeEntryPoint register allocation only (__LINE__ matches)
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; image Tcg2Dxe does not reach the fw_cfg DMA path (no MemEncryptTdxIsEnabled), ours does: a Tcg2Dxe-specific fw_cfg call or instance difference (open)
 PlatformDxe             functional  G32; own functions exact
