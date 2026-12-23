@@ -7,7 +7,8 @@ usage: baseline-override.py <target.fd> <built OVMF.fd> <edk2 Build/.../X64 dir>
 For each FFS file in the target that differs from the built image (tools/ffscompare.py), finds the
 module's build output directory from the debug path inside the target's PE32
 (".../X64/<module dir>/DEBUG/<Name>.dll" -> ".../X64/<module dir>/OUTPUT") and writes there, from the
-target's FFS: PE32 -> <Name>.efi, PEI_DEPEX/DXE_DEPEX -> <Name>.depex, and for the PCD drivers the
+target's FFS: PE32 -> <Name>.efi, PEI_DEPEX/DXE_DEPEX -> <Name>.depex, a compiled ASL table RAW section ->
+<Name>.aml (when the module builds one), and for the PCD drivers the
 leading RAW section -> PEIPcdDataBase.raw / DXEPcdDataBase.raw, and a VFR/UNI offset table RAW
 section -> <Name>.vfruni (consumed by tools/baseline-build.py). GenFds then builds those FFS files
 from Google's sections. Writes the list of overridden modules (the "still from blobs" set, i.e. the
@@ -93,6 +94,14 @@ def main():
             # Read by tools/baseline-build.py in place of the offsets GenFds derives from our .map.
             open(os.path.join(out, name + ".vfruni"), "wb").write(vu)
             wrote.append("vfruni")
+        aml_out = os.path.join(out, name + ".aml")
+        if os.path.exists(aml_out) and name not in PCD_DB:
+            # ASL module (e.g. TrEEAcpi): the target's compiled table replaces ours until the
+            # reconstructed .asl compiles byte-identically.
+            aml = next((b for t, b in secs if t == RAW and not is_vfruni_table(b)), None)
+            if aml is not None:
+                open(aml_out, "wb").write(aml)
+                wrote.append("aml")
         lines.append(f"{name:36} {key[1]}  {m.group(1).decode()}  [{','.join(wrote)}]")
     with open(report, "w") as f:
         f.write("# Modules assembled from the target's sections in baseline mode (not yet reproduced\n")

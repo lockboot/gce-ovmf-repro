@@ -4,7 +4,6 @@
 usage: extract-blobs.py <image.fd> <edk2 tree>
 
 Writes, next to the committed binary INFs (PATCHES.md F2/F4), the files they reference:
-  SecurityPkg/Tcg/TrEEAcpi/TrEEAcpi.{efi,depex,aml}
   OvmfPkg/Csm/Csm16/Csm16.bin
 These are Google's binaries, taken from the image at build time and never committed. Each one is a
 gap in the from-source reproduction; delete its entry here once its source is reconstructed.
@@ -18,7 +17,6 @@ LZMA_GUID = uuid.UUID("ee4e5898-3914-4259-9d6e-dc7bd79403cf").bytes_le
 
 # FFS file GUID -> (destination dir, base name, {section type: extension})
 BLOBS = {
-    "162E53E0-6597-40D9-96D1-8D13F0F656E4": ("SecurityPkg/Tcg/TrEEAcpi", "TrEEAcpi", {0x10: "efi", 0x13: "depex", 0x19: "aml"}),
     "1547B4F3-3E8A-4FEF-81C8-328ED647AB1A": ("OvmfPkg/Csm/Csm16", "Csm16", {0x19: "bin"}),
 }
 
