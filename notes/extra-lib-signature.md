@@ -202,3 +202,24 @@ ordering + (b) AutoGen line count. That is BYTE-EXACTNESS, which the charter ran
 Fixing (a) means changing a shared lib's constructor behaviour/INF (DxeCcProbeLib / BaseIoLibIntrinsicSev)
 -> requires lane1 sign-off AND risks the 80 IDENTICAL modules. Recommend: characterize + park as
 "not byte-reproduced" (like TdxDxe G16) unless byte-exactness is now the priority.
+
+## FRESH LOOK (2026-12-23, lane1's 3 new angles) -> stays PARKED for good
+lane1 asked: is TdxLib-before-IoLib a link-order effect or section placement (.data/.text split)?
+Tested with the new clues (lane4 LTO+GenFw STATIC helpers; lane2 uniform +8192 B .data).
+
+ANSWER: link/function-ORDER effect, NOT section placement. Evidence (ConPlatformDxe, 163/163 fns
+byte-exact, DIFF by layout):
+- funcorder --libs: target block order BaseIoLibIntrinsicSev -> TdxLib; ours TdxLib -> FilterLibNull
+  -> BaseIoLibIntrinsicSev. Both blocks in .text.
+- ConPlatformDxe .data byte-identical (0x3c0) target vs ours => no .data/.text split. lane2's +8192 B
+  .data does NOT apply to the G24-inversion modules (it's a separate PvUefiLib-code-consumer thing;
+  these modules link PvUefiLib for declarations only).
+- Our DEBUG_CLANGDWARF_X64 is NON-LTO (tools_def.template:2938-2939 DEBUG flags lack -flto; the map
+  shows per-object .text.<Func> sections + per-obj .debug_*). So .text order = lld section/object
+  order = EDK2 topo sort, which puts TdxLib first as BaseIoLibIntrinsicSev's dependency.
+- lane4's full-LTO angle is REFUTED as a global cause: a global LTO reorder we lacked would misorder
+  EVERY module, but 33 are byte-IDENTICAL. So GCE's ordering == ours (non-LTO link order) for most
+  modules; the inversion is specific to the BaseIoLibIntrinsicSev/TdxLib graph in the G24 family.
+No per-module INF/source lever flips IoLib before TdxLib without reordering the IDENTICAL modules
+(exhausted in the earlier analysis; lane1 forbade touching the shared IoLib->TdxLib edge). PARKED for
+good. Moving to SecMain.
