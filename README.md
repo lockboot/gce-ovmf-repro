@@ -116,18 +116,18 @@ The 34 modules not yet rebuilt from source:
 
 | Area | Status |
 |---|---|
-| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 32 not-yet-matching modules (and 2 binary stand-ins, F4) gives the target's SHA-256 |
+| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 33 not-yet-matching modules (and 1 binary stand-in, TrEEAcpi, F4) gives the target's SHA-256 |
 | Base | edk2-stable202302 (`f80f052277`), 47 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
 | Toolchain | Identified and pinned: LLVM trunk of 2026-07-17 (Chromium snapshot 24-init-211), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
 | Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
-| Modules, PE level (`make compare`) | 85 of 113 built modules: 80 byte-identical, 5 XIP PEIMs identical once relocated to the target's address (PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei, DxeIpl) |
+| Modules, PE level (`make compare`) | 85 of 114 built modules: 80 byte-identical, 5 XIP PEIMs identical once relocated to the target's address (PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei, DxeIpl) |
 | Modules, FFS level (`tools/ffscompare.py`) | 79 of 124 identical (includes the binary stand-ins below) |
 | ResetVector / SEC metadata | Byte-identical (U9, U10) |
 | Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |
 | GSetup (GooglePkg) | From source, finishing: 109 of 131 functions exact, remaining differences are ordering (G20) |
 | PvUefiLib (host calls, linked into 11 modules) | Reconstructed from source, functionally (G21); PvUefiPei and PvUefiRuntimeDxe in progress (G22, G23) |
 | PvUefiRuntimeDxe (GooglePkg) | From source, functionally (G23; 126/150 functions match) |
-| PvUefiPei (GooglePkg) | Binary stand-in from the image (F4); reconstruction next (G22) |
+| PvUefiPei (GooglePkg) | From source, functionally (G22; its own functions and depex byte-exact, 96/106 overall) |
 | TrEEAcpi (Google TPM2 ACPI driver) | Binary stand-in (F4, G6) |
 | Csm16 (SeaBIOS 1.8.2-google) | Binary stand-in; source requested from Google (below) |
 | Dynamic PCD set | Done: both PCD databases byte-identical (B7); GCE-only PCDs named by us |
