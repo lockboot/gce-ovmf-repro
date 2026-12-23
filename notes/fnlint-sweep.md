@@ -132,3 +132,9 @@ Tcg2Dxe 14, DxeCore 13, QemuFwCfgAcpiPlatform 9, UiApp 9, PvUefiPei 6, PlatformD
 4, GSetup 4, TpmMmioSevDecryptPei 4, CpuDxe@1A1E4886 3, IoMmuDxe 3, TdxDxe 3, FvbServicesRuntimeDxe 1,
 LegacyBiosDxe 1, PeiCore 1, SecMain 2, Tcg2ConfigPei 2, Tcg2PlatformPei 2, TdTcg2Dxe 2,
 CpuMpPei@280251C4 1, ConPlatformDxe 0, DriverHealthManagerDxe 0, Shell 0.
+
+## Retractions (lane3, 2026-12-23)
+
+- CcExitLib MmioExit EFIAPI: false. BootScriptExecutorDxe (IDENTICAL) links CcExitVcHandler.obj with MmioExit as SysV; making the NAE handlers EFIAPI cost two IDENTICAL modules. The frame delta came from pairing with an unrelated large function.
+- SevNoRepIo return value: false. Hand-written NASM (IoFifoSev.nasm), byte-identical in many IDENTICAL modules.
+- Rule: a lead on a function whose object an IDENTICAL module also links is contradicted; check that first.
