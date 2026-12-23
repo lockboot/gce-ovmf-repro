@@ -21,12 +21,16 @@ Mis-pairing guards (findings that trip one are tagged [LIKELY MIS-PAIRING] and r
   - call-count over a mis-bounded range: if fnbound over-split a function (same symbol in >1 row)
     and the target calls sum to the built count, or the target range exceeds the built size by
     >0x50 (fnbound merged the next function in), the call-count delta is a boundary artifact.
+  - byte-exact in this module: if funcmatch reports the built function EXACT against the image here,
+    the source is already right, so any finding on it is a fnbound mis-pairing. Catches the case the
+    IDENTICAL-module guard misses -- a function byte-exact inside a DIFF module (all of Shell etc.).
 
 Reuses fnbound.collect() (which reuses gapaudit). Usage: python3 -I tools/fnlint.py <Module> [FN=Name]
 """
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -157,6 +161,37 @@ def identical_index(snap):
     return idx
 
 
+def exact_functions(mod, snap):
+    """Set of built functions funcmatch.py reports EXACT (byte-identical to the image) for this
+    module. fnbound already left the disassembly in out/gapaudit/<label>.{tgt,built}.s; run funcmatch
+    on it + the module .map. A function exact here but flagged by fnlint is a mis-pairing (fnbound
+    paired the wrong function) -- this is the one case the module-level IDENTICAL guard misses (a
+    function byte-exact inside a DIFF module, e.g. all of Shell / ConPlatformDxe). {} if unavailable."""
+    snap = snap or ga.SNAP
+    label = mod.replace("@", "_")
+    work = os.path.join(ga.ROOT, ga.WORK)
+    tgt_s, built_s = os.path.join(work, label + ".tgt.s"), os.path.join(work, label + ".built.s")
+    if not (os.path.exists(tgt_s) and os.path.exists(built_s)):
+        return set()
+    name0, _, gp = mod.partition("@")
+    guid = None
+    if gp:
+        cands = [g for n, g, _pe in ga.target_modules(os.path.join(ga.ROOT, ga.FD))
+                 if n == name0 and g.startswith(gp.upper())]
+        if not cands:
+            return set()
+        guid = cands[0]
+    _efi, mapf = ga.built_paths(name0, guid, snap)
+    if not mapf or not os.path.exists(mapf):
+        return set()
+    try:
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "funcmatch.py"), tgt_s, built_s, mapf],
+                           capture_output=True, text=True, timeout=120)
+    except Exception:
+        return set()
+    return {m.group(1) for m in re.finditer(r"^EXACT\s+(\S+)", r.stdout, re.M)}
+
+
 def main():
     args = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
     pos = [a for a in sys.argv[1:] if "=" not in a]
@@ -172,6 +207,7 @@ def main():
     b_addr2name = {v[0]: k for k, v in d["bfuncs"].items()}
 
     ident = identical_index(args.get("SNAP"))
+    exact = exact_functions(mod, args.get("SNAP"))
     print(f"# fnlint {mod}  (paired target functions; source-form hints)")
     if not ident:
         print("# (IDENTICAL-module cross-check disabled: no out/<snap>/compare.txt; run make compare)")
@@ -239,6 +275,10 @@ def main():
     ranked = []
     for s, paired, e, conf, hints, notes, contra, fdelta, tsize, bsz, has_cc, bcall in findings:
         demote = 0
+        if paired in exact:
+            notes.append(f"{paired} is byte-exact vs the image (funcmatch) in THIS module, so this "
+                         f"finding is a fnbound mis-pairing, not a source diff")
+            demote = 2
         if contra:
             notes.append(f"contradicted by IDENTICAL module {contra} (same object+symbol is byte-exact "
                          f"there, so this is almost certainly a mis-pairing, not a source diff)")
