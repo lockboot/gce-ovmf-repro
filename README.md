@@ -61,10 +61,11 @@ Critical:
 - **Boot separator measured into a different RTMR** (G31; reproduced): TdTcg2Dxe extends the
   ready-to-boot separator with index 2 instead of upstream's 1, so attestation verifiers built for
   upstream OVMF's RTMR layout will not match GCE's event log without adjusting.
-- **SEV-SNP / SVSM code ships in the TDX image but is inert on a TD** (audit; partly inferred): every
+- **SEV-SNP / SVSM code ships in the TDX image but is inert on a TD** (audit): every
   SEV path is gated by CPUID 0x8000001F or the #VC vector, neither of which leads into SEV code on a
   correctly configured TD. Verifiers should check that the measured TD configuration has CPUID
-  0x8000001F's SEV/SNP bits clear. The reset vector has not been reviewed yet. Details:
+  0x8000001F's SEV/SNP bits clear. On the TD entry path nothing SEV-specific runs before the firmware
+  knows it is a TD (reset vector and earliest SEC reviewed). Details:
   `notes/svsm-tdx-reachability.md`.
 - **Host decides which TD memory SEC accepts** (G54; reconstructed): SEC accepts only unaccepted memory
   ranges the host flags (resource attribute bit 28) in the TD HOB, up to 2 TiB.

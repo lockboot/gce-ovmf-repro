@@ -758,15 +758,20 @@ SEV-SNP / SVSM code under TDX (audit, lane3; full notes in `notes/svsm-tdx-reach
 - Verdict: no SEV/SNP/SVSM code is active on a correctly configured TD; every path is reachable but inert.
   Paths are gated either by MemEncryptSev*IsEnabled () (FALSE on a TD) or by the #VC vector (0x1D), which a
   TD never receives (TDX delivers #VE, 0x14). Evidence by address for SecMain, AmdSevDxe,
-  TpmMmioSevDecryptPei and MemEncryptSevLib; CcExitLib, MpInitLib/CpuMpPei/CpuDxe, IoMmuDxe,
-  FvbServicesRuntimeDxe and BootScriptExecutorDxe are inferred from the shared guard pattern (no HLIL yet).
+  TpmMmioSevDecryptPei and MemEncryptSevLib, and (from disassembly) for CcExitLib, MpInitLib/CpuMpPei/CpuDxe,
+  IoMmuDxe, FvbServicesRuntimeDxe and BootScriptExecutorDxe.
 - The single gate is CPUID 0x8000001F (SEV bit 1 / SNP bit 3), checked after CPUID 0x80000000. In this
   image's SecMain #VE handler CPUID is answered from a table (leaf 0x8000001F special-cased), which lane3
   reads as part of the TD's measured launch configuration, not a live host call. RDMSR/WRMSR do go to the
   host (TDVMCALL), so SEV_STATUS (MSR 0xC0010131) is host-controlled, but it is only read behind the CPUID
   gate.
-- Open: the reset vector / earliest SEC was not reviewed for SEV MSR or CPUID use before the TDX path is
-  taken; the inferred modules need disassembly-level evidence.
+- Reset vector / earliest SEC (`notes/reset-vector-tdx-review.md`): on the TD entry path the only operations
+  before the guest type is set to TDX are a GDT load and four CPUIDs in IsTdx (leaves 0, 1, 0, 0x21); no
+  RDMSR/WRMSR, GHCB, TDCALL/VMCALL or port I/O. The reset vector is upstream's.
+- Open: lane3's byte scan finds no RMPADJUST or PVALIDATE instructions in CpuMpPei, CpuDxe or
+  BootScriptExecutorDxe (one PVALIDATE in AmdSevDxe), while the CPU/SEC reconstruction saw an
+  `AmdSvsmLib.c` ASSERT and AmdSvsmSnpVmsaRmpAdjust in MpInitLib; being reconciled (the call may go
+  through the SVSM calling protocol rather than the instruction).
 
 Open (found, not yet reproduced):
 - TdxDxe (G16): characterized, not byte-reproduced (lane3). Every TdxDxe.c ASSERT after line 112 is
