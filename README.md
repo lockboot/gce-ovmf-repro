@@ -49,6 +49,9 @@ Critical:
 - **Host supplies the measured firmware version** (G21): PvUefiLib reads the host variable
   `FirmwareVersion` and builds the "GCE Virtual Firmware v%u" string that the TPM code measures, so the
   host chooses what goes into that measurement.
+- **TDX shared/private page conversion rewritten** (G30; reproduced): BaseMemEncryptTdxLib retries the
+  MapGPA host call itself and re-accepts pages directly instead of through the memory-accept protocol;
+  this code decides how guest memory is handed to and taken back from the host.
 - **Host-visible request region** (B7; observed): PlatformPei publishes a fixed region at 0x1600000
   (128 KiB) that DxeIpl maps shared (unencrypted) next to the GHCB; every PvUefiLib request and reply
   crosses it.
