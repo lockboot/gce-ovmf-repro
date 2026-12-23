@@ -13,7 +13,7 @@ DriverHealthManagerDxe  functional  every function exact; library link order dif
 Shell                   functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 DxeCore                 functional  G43 module-load reporting
 GSetup                  functional  G20 revs 1-5; all 15 app functions byte-exact (own net 0); residue AutoGen.c +13 __LINE__ (unreferenced declarations, unidentified) and GUID pointer tables following library order (parked wall)
-LegacyBiosDxe           functional  G37 revs 1-3; 255/256 effective; LegacyBiosInt86 is scheduling only (IVT base hoisted into r15 in the image; no meaning difference, variants checked)
+LegacyBiosDxe           functional  G37 revs 1-4; every function exact, .data identical; remaining diff is call displacements from library .text order (parked class)
 PeiCore                 functional  G25 revs 1-3 (duplicated PEIM load DEBUG, AutoGen placeholders); size exact, one register-move difference in the second DEBUG (image loads *EntryPoint via rdi); remaining diff is library order (parked class)
 PlatformPei             functional  G40 revs 1-2, G48 revs 1-2 (MMCFG adjust, aperture end 0xFEBFF000); own net -1; residue PvUefiLib bytes
 PvUefiPei               remaining   G22; PvUefiLib variable functions (GetVariable, QueryVariableInfo, SetMode, SetVariable) lack the image's error paths/validation and guarded PERF (lane5)
