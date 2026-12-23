@@ -748,6 +748,7 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | TdTcg2Dxe | SP800-155 Event3 recognition (U23); boot separator measured into a different RTMR (G31); TcgCommLogEvent, an InstallAcpiTable line shift, DriverEntry inlining and the library set open | upstream + GCE | review | U23, G31 |
 | Tcg2ConfigPei, Tcg2PlatformPei | no module source change; link AmdSvsmLib (parked SVSM) and the timer/PCI library edge (AutoGen +109) | GCE library set | none | observed |
 | TpmMmioSevDecryptPei | module functions exact; differences are the parked SEV-SNP page-state code in MemEncryptSevLib (SEV-only) | upstream SEV series | none (TDX focus) | observed |
+| UiApp | no GCE change in its own sources; all differences come from UefiBootManagerLib (G24), PvUefiLib (G21) and UefiHiiLib template data | via libraries | none | observed (lane2) |
 | BdsDxe (UefiBootManagerLib, PlatformBootManagerLib, X86QemuLoadImageLib) | CSM gating, host notifications via PvUefi and port 0x504, fallback-shim emulation (new library), Shell option and NvVars restore removed, `etc/uefi-ignore-injected-kernel` | GCE | critical | G24, G38, G39 |
 | QemuVideoDxe | two Google display devices (0x1ae0:0xa001/0xa002) as Bochs variants; Bochs modes 24-bit | GCE | none | G27 |
 
