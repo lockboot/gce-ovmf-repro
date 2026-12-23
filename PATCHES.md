@@ -83,6 +83,7 @@ but not for the trust question. See README "Security findings" for the summary.
 | G19 | gce | observed | critical | QemuFwCfgAcpiPlatform: GCE ACPI loader extensions: new host commands (AddPciRootStage1/2, AddPciHoles, DumpBytes), "Compare Only" mode, PCI CRS whitelist from fw_cfg `etc/pci-crs-whitelist`, DSDT rewritten per PCI bus | target strings (InstallQemuFwCfgTables 0.44, TpmMeasureAndLogData 0.26); not upstream | - |
 | U16 | backport | verified | none | `9d3fe85fcc` Ip4Dxe: Fix Reset To Default (free address arrays) | upstream 2023-12-14 Ashish Singhal | `95b7b66a20` |
 | U17 | backport | verified | review | `1b53515d53`, `fac297724e` UefiPxeBcDxe: CVE-2023-45234, CVE-2023-45235 (PixieFail) | upstream 2024-01-26 Doug Flick | `09e85dbab5`, `1d3d5c73a2` |
+| U18 | backport | verified | none | `f35d3a5bd3` PciSioSerialDxe: VerifyUartParameters logs at DEBUG_VERBOSE instead of DEBUG_INFO (upstream 2025-01, Google author) | upstream | `5343db6629` |
 | U-v | backport | absent | review | NOT in the image: `1904a64bcc` CVE-2023-45236 (TcpDxe predictable ISN) and `4c4ceb2ceb` CVE-2023-45237 (network PRNG), both PixieFail 2024-05; also `212cf07aaa`/`8a41004643` TDX MapGPA retry (2023-11) | TcpDxe/UefiPxeBcDxe/TdxDxe identical or string-proven without them | - |
 | F1 | build (FDF/DSC) | verified (layout) | review | FD/FV layout as shipped: 2 MB, no NV varstore, GCE modules placed, no SecureBootConfigDxe/VariableRuntimeDxe/Tcg2ConfigDxe, QemuVideoDxe with CSM, SEC `Align=Auto` | target FV layout | `601c9ac97f` |
 | F2 | scaffolding | applied | none | `GCE_BLOBS`, `GCE_CRYPTO` switches (ours, not Google's) | n/a | `a73f3fb22a`, `498b673e76` |
@@ -97,6 +98,9 @@ but not for the trust question. See README "Security findings" for the summary.
 | B12 | build (DSC) | verified | review | Tcg2Pei/Tcg2Dxe without `HashInstanceLibSm3` | target strings, function set | `5c7ef94751` |
 | B13 | build (CryptoPkg/DSC) | observed | critical | `BaseCryptLib` PKCS#7/X.509/Authenticode = upstream sources delegating to `PvUefiLib`; `DxeImageVerificationLib` linked into SecurityStubDxe (Secure Boot libraries on) | target HLIL + function match | - |
 | G20 | gce | reconstructed (WIP) | critical | GSetup: from-source `GooglePkg/Application/GSetup` replacing the F4 binary stand-in; UEFI app enrolling PK/KEK/db/dbx + MokList/MokListX and Boot####/BootOrder from `EFI\Google\GSetup` | reconstructed from target (names ours); GSetup session | `550a08fca5`, `a0bc8d210b` |
+| G24 | gce | observed | review | UefiBootManagerLib links PvUefiLib (so DxeMemEncryptSevLib/CcExitLib must allow UEFI_APPLICATION) and the AcpiTimer/PciLib pair, lists PcdCsmBoot/PcdCsmEnable; code adds fallback-shim emulation (`boot.csv` scan), CSM boot gating, `etc/uefi-ignore-injected-kernel`. Blocks ConPlatformDxe, DriverHealthManagerDxe, Shell, UiApp, BdsDxe; waits on G21 | target link order, constructors, AutoGen line shift, BdsDxe strings and PCD tokens; not upstream | - |
+| G25 | gce | observed | none | PeiCore: Image.c +3 lines before 284 and +25 between 516 and 825 (no code of their own in the image); links BaseAcpiTimerLib and an unidentified GCE library (link order, AutoGen +152) | target ASSERT lines, constructors, link order; not upstream | - |
+| G26 | gce | reproduced | none | PciSioSerialDxe: SerialWrite multiplies its transmit timeout by 10 (`Timeout *= 10`); 3 more lines with no code before SerialIo.c line 550 (placeholder comment, ours) | target code + ASSERT lines; not upstream | `04ba18b645` |
 | B8 | build (defines) | verified (layout) | review | `-D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE` (Makefile `DEFINES`) | target module set | n/a |
 | G5 | gce | observed | review | `VirtioNetDxe` entry-point override on fw_cfg `etc/networking` / `PcdNetworkSupport` (library has a UEFI_DRIVER depex) | target strings + depex | - |
 | G6 | gce | observed | review | `SecurityPkg/Tcg/TrEEAcpi`: Google TPM2 ACPI table driver (OEM ID `GOOGLE`), not in any upstream tag | target module | - |
@@ -674,8 +678,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-23): **IDENTICAL; 35 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18; 40 after U16/U17; 36 once XIP PEIMs that match after relocation were no longer overridden: PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei were already reproduced, and only differed in the from-source FV because GenFv places them after modules of other sizes; 35 after G17). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-23): **IDENTICAL; 34 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18; 40 after U16/U17; 36 once XIP PEIMs that match after relocation were no longer overridden: PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei were already reproduced, and only differed in the from-source FV because GenFv places them after modules of other sizes; 35 after G17; 34 after U18/G26). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
@@ -704,6 +708,7 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | Ip4Dxe | Reset-to-default frees the address arrays | upstream 2023-12 | none | U16 |
 | UefiPxeBcDxe | PixieFail fixes CVE-2023-45234/45235 present; CVE-2023-45237 (and TcpDxe's CVE-2023-45236) absent | upstream 2024-01; later fixes missing | review | U17, U-v |
 | NvmExpressDxe | `Supported` skips Google NVMe disks (vendor 0x1AE0) that a vendor-specific PCI capability marks non-boot (DEBUG_VERBOSE " == Skipping NVMe disk that is not a boot disk"); 96 added lines, helper `NvmeIsNonBootDisk` external and SysV (a static helper is inlined) | GCE | review | G17 |
+| PciSioSerialDxe | DEBUG_VERBOSE serial-parameter logs (upstream f35d3a5bd3); SerialWrite timeout x10; 3 code-free lines before line 550 | upstream 2025-01 + GCE | none | U18, G26 |
 
 Open (found, not yet reproduced):
 - TdxDxe (G16): every TdxDxe.c ASSERT after line 112 is 275 lines later in the image (upstream's TdxDxe.c
@@ -713,13 +718,34 @@ Open (found, not yet reproduced):
   reads of TDCS_FIELD_CTL and TD features0. Not in upstream edk2 at all. Security: critical (the firmware
   obtains an attestation quote through the host and changes the TD's #VE behaviour). Upstream's
   MapGPA-retry change (`212cf07aaa`, `8a41004643`) is NOT in the image (its debug strings are absent).
-- ConPlatformDxe, DriverHealthManagerDxe, UiApp (and BdsDxe): the image has 2 more library
-  constructors, DxePciLibI440FxQ35's (`InitializeConfigAccessMethod`, Q35 host-bridge check) and
-  `AcpiTimerLibConstructor`, i.e. these modules link TimerLib -> PciLib. The library they share that
-  could list TimerLib is UefiBootManagerLib (adding it reproduces the 11 constructors). Constructor and
-  link order still differ, and AutoGen.c is still 117 lines longer: GCE's UefiBootManagerLib (or what it
-  pulls in) lists many more PCDs. Points at a modified boot-manager library; BdsDxe has 79 differing
-  functions. Security: review (boot policy code).
+- PeiCore (G25, observed): Image.c has 3 more lines before line 284 and 25 more between 516 and 825
+  (no upstream revision matches, tools/fileversion.py); the functions there differ only by those
+  `__LINE__` shifts, so the added lines carry no code of their own visible in the image. The target
+  also links BaseAcpiTimerLib (+ BasePciCf8Lib, constructor `AcpiTimerLibConstructor`), puts
+  BaseIoLibIntrinsicSev and BaseCacheMaintenanceLib early in the link order, and its AutoGen.c is 152
+  lines longer. A TimerLib edge in PeiMain.inf gives the constructor but only 6 of the 152 lines and not
+  the order, so (as for G24) a GCE library with no surviving code of its own is in PeiCore's graph.
+  Security: none known (no new strings or code paths).
+- UefiBootManagerLib (G24, in progress; blocks ConPlatformDxe, DriverHealthManagerDxe, Shell, UiApp,
+  BdsDxe): GCE's UefiBootManagerLib links PvUefiLib. Evidence, all from modules whose own code already
+  matches (ConPlatformDxe 162/163, DriverHealthManagerDxe 179/180, Shell 1671/1673 functions; only the
+  constructor list differs):
+  - the target has two more constructors, DxePciLibI440FxQ35's and AcpiTimerLibConstructor; every
+    UefiBootManagerLib user gains them, and so do the PvUefiLib consumers;
+  - the target's link order puts BaseIoLibIntrinsicSev and UefiMemoryAllocationLib early, the pattern of
+    identical modules that link DxeMemEncryptSevLib (Ip4Dxe, SmbiosDxe, QemuRamfbDxe). A direct TimerLib
+    edge in UefiBootManagerLib cannot produce it (tools/libsearch.py, beam 15, depth 4); UefiBootManagerLib
+    -> PvUefiLib -> MemEncryptSevLib (+ TimerLib) does (tools/liborder.py --add-inf);
+  - that needs DxeMemEncryptSevLib and CcExitLib to accept UEFI_APPLICATION (UiApp, Shell), so GCE's
+    INFs must allow it;
+  - AutoGen.c: the constructor list sits 117 lines later in all three modules; the PvUefiLib +
+    MemEncryptSevLib graph accounts for 76, leaving 41 (12 are PcdCsmBoot/PcdCsmEnable, the dynamic PCDs
+    tokens 41/42 that the target BdsDxe reads and ours does not, for "CSM boot is disabled" in BmBoot.c).
+  GCE code in the library (from the target BdsDxe's strings): fallback-shim emulation (scans every file
+  system for a `boot.csv` and adds a boot option from it, "Attemping to emulate the fallback shim"), CSM
+  boot gating, `etc/uefi-ignore-injected-kernel`. Next step once PvUefiLib (G21) lands: list PvUefiLib,
+  PcdCsmBoot and PcdCsmEnable in UefiBootManagerLib.inf, then fit TimerLib's source and the remaining
+  lines. Security: review (boot policy; the fallback emulation picks a boot loader from disk contents).
 - QemuFwCfgAcpiPlatform (G19): the host-driven ACPI table loader is extended with GCE commands
   (`ProcessCmdAddPciRootStage1/2`, `ProcessCmdAddPciHoles`, `ProcessCmdDumpBytes`), a "Compare Only" mode
   (`ASSERT (!EFI_ERROR (Status) || CompareOnly)`), a PCI resource whitelist read from fw_cfg
