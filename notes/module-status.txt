@@ -18,7 +18,7 @@ PciHostBridgeDxe        functional  G36
 PeiCore                 functional  G25 revs 1-2; 308/311; residue: DEBUG if/else compiler fold, AutoGen +8 of unreferenced declarations (unrecoverable)
 PlatformPei             remaining   G40 rev 2 done (PvUefi buffer shared + reserved, own net -1); left: "Adjusting PciBase for PCIe MMCFG" path in PlatformInitLib (+77)
 PvUefiPei               functional  G22
-QemuFwCfgAcpiPlatform   remaining   MISSING (gap audit): three functions ("ACPI PCI PCD Vals", "Unregonized PCI descriptor type", "Filtered whitelist"); CompareOnly approximated
+QemuFwCfgAcpiPlatform   functional  G19 rev 3 (allowlist clamp, window PCD pass, descriptor parse inline); own net -84; residue library closure
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31; residue is register allocation (lane4, exact-bounds check)

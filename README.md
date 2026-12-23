@@ -88,8 +88,10 @@ Review:
   (EV_PLATFORM_CONFIG_FLAGS, "ACPI DATA") when they are downloaded, before the GCE commands
   AddPciHoles / AddPciRootStage1/2 patch host-supplied PCI MMIO windows and the allowlist from fw_cfg
   `etc/pci-crs-whitelist` (up to 11 root-bridge _CRS windows) into them, and the allowlist file is never
-  measured. A malicious hypervisor can change the guest's PCI _CRS resources without changing the TDX
-  measurement: TdTcg2Dxe does not re-measure the installed ACPI tables, and runtime-generated tables are
+  measured. The allowlist entries are clamped to the PCI root-bridge windows the firmware configured
+  (G19 rev 3), so they cannot widen beyond those, but those windows are themselves derived from host
+  platform data (memory map, fw_cfg) outside MRTD. A malicious hypervisor can change the guest's PCI
+  _CRS resources without changing the TDX measurement: TdTcg2Dxe does not re-measure the installed ACPI tables, and runtime-generated tables are
   not in MRTD. Lane3 reports the same gap was fixed in Google's Project Oak stage0 (project-oak/oak#5203;
   not verified here).
 - **The host decides which TPM measurements happen** (G46, revs 1-3; reconstructed, policy exact):
@@ -144,11 +146,11 @@ evidence for every row: `PATCHES.md`.
 ```
 █████████████████████████████▓▓▓▓▓▓▓▓▓▓░
 █ byte-identical rebuild       86 / 119  (72%)
-▓ functionally equivalent      30 / 119  (25%)
-░ remaining                     3 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      31 / 119  (26%)
+░ remaining                     2 / 119  (2%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: AmdSevDxe, PlatformPei, QemuFwCfgAcpiPlatform.  
+Remaining, in progress: AmdSevDxe, PlatformPei.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
