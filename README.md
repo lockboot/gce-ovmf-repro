@@ -83,6 +83,9 @@ Review:
   numbers) and CVE-2023-45237 (weak network PRNG); the network stack is little used at boot.
   Also absent: the 2024 GHCI fix `a1a6da80aa` (the CPUID TDVMCALL still exposes RBP to the VMM on a TD,
   U-v2) and `fecf55a66a` (SEV-ES/SNP #VC still lets the host emulate the local APIC page, U52-v).
+  Present, though missing from edk2-stable202302: `c212fec9cf` (U41), without which the SEV-SNP SEC
+  pre-validation check never terminates a non-VMPL0 guest that has no SVSM. A plain
+  stable202302 build of this firmware would carry that bug; GCE's image does not.
 - **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
   `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
   plus `etc/networking`, which decides whether the virtio-net driver loads (G5; reproduced).
