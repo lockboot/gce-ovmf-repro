@@ -172,6 +172,17 @@ lane1's cheap last check (drop the shared IoLib->TdxLib edge, TdxLib via PvUefiL
   viable: 81/85 LOSE TdxLib entirely (IoLib is their only TdxLib consumer; IoLibInternalTdx calls
   TdVmCall -> those would fail to link), 4 reorder (Ip4Dxe/QemuKernelLoaderFsDxe/QemuRamfbDxe/
   SmbiosPlatformDxe, which keep TdxLib via DxeMemEncryptSevLib). 0 unchanged.
+lane1's whole-tree supplier loop (drop IoLib->TdxLib, route TdxLib via a near-universal lib instead),
+over all 85 identical/rebased + G24 family: NO single supplier both keeps the 85 identical modules
+unchanged AND flips the family to IoLib-before-TdxLib.
+- DxeCcProbeLib(+SecPei): flips family (IoLib before TdxLib) but REORDERS 80/85 identical (CcProbe is
+  itself reached via IoLib->CcProbe, so routing TdxLib through it shifts TdxLib everywhere).
+- BaseLib: 82/85 broken, family not flipped.
+- PlatformDebugLibIoPort: only 9/85 broken (nearly preserves identical order!) but family NOT flipped.
+- PlatformRomDebugLibIoPort / PeiServicesTablePointerLibIdt: 85/85 broken.
+Root tension: a supplier late enough to flip the family also moves TdxLib for the identical modules;
+the one that preserves them isn't late enough to flip. No per-family-safe whole-tree lever exists.
+
 => Dropping the shared edge destroys the baseline. Not viable. G24 family PARKED as "one TdxLib/IoLib
    .text layout inversion from IDENTICAL; every function byte-exact". Google's build must lack the
    global IoLib->TdxLib edge AND give every module an alternate TdxLib source -- a whole-tree graph
