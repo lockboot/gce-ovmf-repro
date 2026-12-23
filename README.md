@@ -57,6 +57,10 @@ Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
 
+<!-- metrics:begin -->
+Not yet byte-identical: 29 modules, **1326507** differing bytes, **243** of 10011 functions not exact (as of 2026-12-23T18:03Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
+<!-- metrics:end -->
+
 **Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
 **Functionally equivalent**: built from our source with every Google change in it reconstructed, not yet
 byte-matched. **Remaining**: some behaviour still has no source.

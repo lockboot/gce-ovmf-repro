@@ -60,7 +60,7 @@ RUN = docker run --rm -u $(shell id -u):$(shell id -g) \
 	-e WORKSPACE=$(WS) -e CLANG_BIN=$(CLANG_BIN) -e HOME=/tmp $(NASM_ENV) \
 	-e SOURCE_DATE_EPOCH=1736499600 $(IMAGE)
 
-.PHONY: image image-ci basetools blobs genfv build genmake baseline progress compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
+.PHONY: image image-ci basetools blobs genfv build genmake baseline progress metrics compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
 
 image:
 	docker build -t $(IMAGE) .
@@ -99,6 +99,12 @@ build: basetools blobs
 progress:
 	python3 -I tools/compare.py $(TARGET_FD) $(OUT) > $(OUT)/compare.txt
 	python3 -I tools/progress.py $(OUT)/compare.txt --write README.md
+
+# Differing bytes and non-exact functions per non-identical module: notes/metrics.md, history in
+# notes/metrics.csv, totals in README.md (tools/metrics.py; about a minute).
+metrics:
+	python3 -I tools/compare.py $(TARGET_FD) $(OUT) > $(OUT)/compare.txt
+	python3 -I tools/metrics.py $(TARGET_FD) $(OUT) $(OUT)/compare.txt --tip $$(git -C edk2 rev-parse --short=10 HEAD) --write
 
 # AutoGen + makefile generation only (no compile): writes each module's
 # OUTPUT/static_library_files.lst (the real link order) in ~seconds. Oracle for
