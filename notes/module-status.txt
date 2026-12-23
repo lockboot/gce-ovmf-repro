@@ -21,8 +21,8 @@ PvUefiPei               functional  G22
 QemuFwCfgAcpiPlatform   functional  G19 (Compare Only approximated)
 SecurityStubDxe         functional  B13 delegating crypto
 Tcg2Pei                 functional  G44
-TdTcg2Dxe               remaining   missing logic found (lane4): TcgCommLogEvent, DriverEntry, InstallAcpiTable
-TdxDxe                  remaining   missing logic found (lane4): SetMemorySharedOrPrivate ~140 insns, TdxDxeEntryPoint ~230 insns; checking upstream backports first
+TdTcg2Dxe               functional  U23, G31; residue is register allocation (lane4, exact-bounds check)
+TdxDxe                  remaining   G16; SetMemorySharedOrPrivate complete (MapGPA retry + accept present). One unexplained ~14-insn call block in TdxDxeEntryPoint (lane4 resolving)
 TrEEAcpi                functional  G6 (.asl and own .c functions byte-exact; library set open)
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46 measured-boot gate
