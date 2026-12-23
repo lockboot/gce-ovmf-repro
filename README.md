@@ -73,6 +73,8 @@ Review:
 - **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
   `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
   plus `etc/networking`, which decides whether the virtio-net driver loads (G5; reproduced).
+- **Host confines PCI MMIO allocation** (G36; reconstructed): PciHostBridgeDxe allocates 32-bit PCI
+  MMIO only inside windows the host lists in fw_cfg `etc/pci-crs-whitelist`.
 - **Host-driven ACPI table loader extended** (G19; observed): QemuFwCfgAcpiPlatform accepts new GCE
   loader commands from the host (PCI root/hole patching, byte dumps, compare-only), reads a PCI resource
   whitelist from fw_cfg, and rewrites the DSDT per PCI bus.
