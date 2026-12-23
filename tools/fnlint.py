@@ -18,6 +18,9 @@ Mis-pairing guards (findings that trip one are tagged [LIKELY MIS-PAIRING] and r
     almost certainly fnbound pairing the wrong function (needs out/<snap>/compare.txt).
   - frame delta > 0x40 between target and built: two functions that differ that much in stack frame
     are very unlikely to be the same function.
+  - call-count over a mis-bounded range: if fnbound over-split a function (same symbol in >1 row)
+    and the target calls sum to the built count, or the target range exceeds the built size by
+    >0x50 (fnbound merged the next function in), the call-count delta is a boundary artifact.
 
 Reuses fnbound.collect() (which reuses gapaudit). Usage: python3 -I tools/fnlint.py <Module> [FN=Name]
 """
@@ -161,7 +164,9 @@ def main():
     print(f"# fnlint {mod}  (paired target functions; source-form hints)")
     if not ident:
         print("# (IDENTICAL-module cross-check disabled: no out/<snap>/compare.txt; run make compare)")
-    findings = []  # (demote, s, paired, e, conf, hints, notes)
+    findings = []  # (s, paired, e, conf, hints, notes, contra, fdelta, tsize, bsz, has_cc, bcall)
+    name_tcall = {}   # paired -> summed target call count over all its rows (for split detection)
+    name_rows = {}    # paired -> number of rows (fnbound over-split -> >1)
     for s, e, nm, paired, conf, ev, idc in d["rows"]:
         if not paired or conf < 0.5:
             continue
@@ -206,25 +211,42 @@ def main():
         # resolve, so a name-sequence diff would be pure noise; the count is robust).
         tseq = callee_names(tbody, lo, hi, t_addr2name)
         bseq = callee_names(bbody, blo, bhi, b_addr2name)
-        if len(tseq) != len(bseq):
+        name_tcall[paired] = name_tcall.get(paired, 0) + len(tseq)
+        name_rows[paired] = name_rows.get(paired, 0) + 1
+        has_cc = len(tseq) != len(bseq)
+        if has_cc:
             hints.append(f"call sites: target {len(tseq)} / built {len(bseq)} "
                          f"(helper inlined vs out-of-line, or extra/missing call)")
         if not hints:
             continue
-        # Mis-pairing guards: rank down findings that are probably comparing two unrelated functions.
-        notes, demote = [], 0
         contra = ident.get((lib, paired))
+        fdelta = abs(frame(tbody) - frame(bbody))
+        findings.append((s, paired, e, conf, hints, [], contra, fdelta, e - s, bsz, has_cc, len(bseq)))
+
+    # Mis-pairing guards (post-pass so split sums are known): rank down findings that are probably
+    # comparing two unrelated functions, or counting calls over a mis-bounded range.
+    ranked = []
+    for s, paired, e, conf, hints, notes, contra, fdelta, tsize, bsz, has_cc, bcall in findings:
+        demote = 0
         if contra:
             notes.append(f"contradicted by IDENTICAL module {contra} (same object+symbol is byte-exact "
                          f"there, so this is almost certainly a mis-pairing, not a source diff)")
             demote = 2
-        fdelta = abs(frame(tbody) - frame(bbody))
         if fdelta > 0x40:
             notes.append(f"probable mis-pairing (frame delta {fdelta:#x} > 0x40)")
             demote = max(demote, 1)
-        findings.append((demote, s, paired, e, conf, hints, notes))
+        if has_cc:
+            if name_rows[paired] > 1 and name_tcall[paired] == bcall:
+                notes.append(f"call-count unreliable: fnbound over-split {paired} into {name_rows[paired]} "
+                             f"rows whose target calls sum to {name_tcall[paired]} = built {bcall}")
+                demote = max(demote, 1)
+            elif tsize - bsz > 0x50:
+                notes.append(f"call-count unreliable: target range {tsize:#x} exceeds built {bsz:#x} by "
+                             f">0x50 (fnbound likely merged the next function into this range)")
+                demote = max(demote, 1)
+        ranked.append((demote, s, paired, e, conf, hints, notes))
 
-    for demote, s, paired, e, conf, hints, notes in sorted(findings, key=lambda f: (f[0], f[1])):
+    for demote, s, paired, e, conf, hints, notes in sorted(ranked, key=lambda f: (f[0], f[1])):
         tag = "  [LIKELY MIS-PAIRING]" if demote else ""
         print(f"  {paired}  t:{s:#x}-{e:#x}  conf {conf:.2f}{tag}")
         for h in hints:
