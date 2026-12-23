@@ -66,6 +66,34 @@ exact internal line map from out/gapaudit/SecurityStubDxe.tgt.s before Move 3 (i
 source order either). 488 = ASSERT_EFI_ERROR inside MakePagesShared's caller path / AllocateSharedPages.
 NOTE: RE-FIT IS PAUSED at Move 1 (lane1 prioritized the PvUefiQueryFallbackEmulation functional item).
 
+## MOVE-2 FINDINGS (2026-12-23) -- gate-second hypothesis DISPROVEN; PvUefiCall is a hard nuance
+Fully decoded target SecurityStubDxe. Corrections to the plan above:
+- The 4 "moves" are COUPLED, not independent: every function from PortIOCall to GetFirmwareInfo shifts
+  together, and SecurityStubDxe only byte-exacts when the WHOLE middle layout lands at once. Committing
+  one function's anchors in isolation shifts all the others off. So this is one big coupled layout pass,
+  not 4 separately-verifiable commits.
+- Functions need CODE ADDED vs our reconstruction (decoded from the image):
+  * MakePagesShared: add ASSERT_EFI_ERROR(Status) before return  -> lands ASSERT 488. DEBUG SEV 469, TDX 478.
+    Target has ~9 src lines SEV-DEBUG..TDX-DEBUG and ~10 TDX-DEBUG..ASSERT (we have 5/4) -> pad or multi-line.
+  * MakePagesPrivate: add ASSERT_EFI_ERROR(Status) -> ASSERT 629. DEBUG SEV 610, TDX 619.
+  * AllocateSharedPages: add ASSERT(!PvUefiGoneVirtual()) at the TOP -> 646; ASSERT(Buffer!=NULL) -> 651;
+    it INLINES MakePagesShared (clang), so MakePagesShared's 469/478/488 re-appear inside it in .text.
+  * AllocateSharedPages RETURNS the Buffer (VOID*), MakePagesShared called then its Status asserted inside.
+- PvUefiCall HARD NUANCE (do NOT grind, per user): target codegen is GATE-FIRST (entry calls
+  IsConfidential@0x7582 then GoneVirtual@0x75c2, DEBUG 539, tailcall PvUefiPortIOCall; 0x75a2=RequestInPlace
+  checked only on the not-gate path). BUT its source __LINE__ are non-monotonic for gate-first:
+  gate DEBUG 539 sits ABOVE asserts 503/504/524 in line number yet the gate is the lexically-first stmt.
+  No plain gate-first source yields that. GATE-SECOND source (asserts before gate) was my earlier idea but
+  it is WRONG: it adds an extra PvUefiRequestInPlace() call before the gate in the gate-true path (ours is
+  noinline, cannot CSE), so codegen gains a call -> does NOT match the target's gate-true path. So neither
+  gate-first nor gate-second plain source reproduces the target's (instrs, __LINE__) pair. This is an
+  LLVM block-placement / source-layout nuance. Flagged to lane1; awaiting decision (accept PvUefiCall as
+  semantic-equiv-not-byte-exact, or pair-decode the original source structure).
+- Large comment-gaps are real: Call(549)->InitRequest(812) ~ 260 src lines for ~5 small helpers;
+  the image had extensive (stripped) comments there. Padding with code-free lines is the charter method,
+  but ~20-150 consecutive blank lines hurts the "readable source" goal -- confirm padding style with lane1
+  (bare blanks vs labelled "(placeholder, ours)" vs restoring docs and accepting they are ours).
+
 ## Key facts / gotchas (carried from this session)
 - PERF (G84 1da43a1a67 / G85 8cc4b2c783, both merged): ONLY the two getters (GetVariable,
   GetNextVariableName) have PERF_FUNCTION_BEGIN/END, wrapped `if (!PvUefiGoneVirtual()) {...}`;
