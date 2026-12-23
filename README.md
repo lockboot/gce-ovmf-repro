@@ -41,11 +41,14 @@ rebuilt. Each item links to its ledger entry in `PATCHES.md` (Security column: c
 per-module delta log there lists every difference from upstream found so far.
 
 Critical:
-- **Secure Boot verification is delegated to the host** (B13, PvUefiLib; observed). The image's
+- **Secure Boot verification is delegated to the host** (B13; PvUefiLib reconstructed from source, G21). The image's
   `BaseCryptLib` PKCS#7, X.509 and Authenticode functions send the data to the hypervisor through
   `PvUefiLib` (I/O port 0xAD80 and a shared request buffer) and use its verdict; for Authenticode the
   guest's clock is sent along. UEFI variables are also served by the host. In the TDX threat model the
   host is untrusted, so the host decides what passes Secure Boot.
+- **Host supplies the measured firmware version** (G21): PvUefiLib reads the host variable
+  `FirmwareVersion` and builds the "GCE Virtual Firmware v%u" string that the TPM code measures, so the
+  host chooses what goes into that measurement.
 - **Host-visible request region** (B7; observed): PlatformPei publishes a fixed region at 0x1600000
   (128 KiB) that DxeIpl maps shared (unencrypted) next to the GHCB; every PvUefiLib request and reply
   crosses it.
@@ -68,6 +71,9 @@ Review:
 - **Host-driven ACPI table loader extended** (G19; observed): QemuFwCfgAcpiPlatform accepts new GCE
   loader commands from the host (PCI root/hole patching, byte dumps, compare-only), reads a PCI resource
   whitelist from fw_cfg, and rewrites the DSDT per PCI bus.
+- **Host can enable DMA for every PCI device early** (G28; reproduced in PciEnumerator.c): when the
+  host sets fw_cfg `goog/early-pci` to 1, PciBusDxe turns on bus mastering (plus I/O and memory
+  decoding) for every PCI device during enumeration.
 - **Host decides which NVMe disks the firmware uses** (G17; reproduced): Google NVMe controllers marked
   "not a boot disk" in a vendor-specific PCI capability are skipped by the NVMe driver.
 - **Boot manager picks a boot loader from disk contents** (G24; observed): GCE's UefiBootManagerLib
@@ -113,7 +119,7 @@ The 37 modules not yet rebuilt from source:
 | ResetVector / SEC metadata | Byte-identical (U9, U10) |
 | Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |
 | GSetup (GooglePkg) | From source, finishing: 109 of 131 functions exact, remaining differences are ordering (G20) |
-| PvUefiLib (host calls, linked into 11 modules) | Reconstruction in progress (G21-G23), outlined in `PVUEFI.md` |
+| PvUefiLib (host calls, linked into 11 modules) | Reconstructed from source, functionally (G21); PvUefiPei and PvUefiRuntimeDxe in progress (G22, G23) |
 | PvUefiPei, PvUefiRuntimeDxe (GooglePkg) | Binary stand-ins from the image (F4) |
 | TrEEAcpi (Google TPM2 ACPI driver) | Binary stand-in (F4, G6) |
 | Csm16 (SeaBIOS 1.8.2-google) | Binary stand-in; source requested from Google (below) |
