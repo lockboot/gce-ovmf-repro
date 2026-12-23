@@ -16,7 +16,7 @@ GSetup                  functional  G20
 LegacyBiosDxe           functional  G37
 PciHostBridgeDxe        functional  G36
 PeiCore                 functional  G25 revs 1-2; 308/311; residue: DEBUG if/else compiler fold, AutoGen +8 of unreferenced declarations (unrecoverable)
-PlatformPei             remaining   G40 rev 2 done (PvUefi buffer shared + reserved, own net -1); left: "Adjusting PciBase for PCIe MMCFG" path in PlatformInitLib (+77)
+PlatformPei             functional  G40 revs 1-2, G48 revs 1-2 (MMCFG adjust, aperture end 0xFEBFF000); own net -1; residue PvUefiLib bytes
 PvUefiPei               functional  G22
 QemuFwCfgAcpiPlatform   functional  G19 rev 3 (allowlist clamp, window PCD pass, descriptor parse inline); own net -84; residue library closure
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
