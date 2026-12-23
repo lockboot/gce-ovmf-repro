@@ -12,6 +12,13 @@ Checks, per paired function:
   - call order / extra / missing call sites (callee-name sequence).
   - frame size (sub $N,%rsp) and callee-saved push-count deltas.
 
+Mis-pairing guards (findings that trip one are tagged [LIKELY MIS-PAIRING] and ranked last):
+  - contradicted by an IDENTICAL/REBASED module: if the built (object, symbol) is byte-exact in any
+    module `compare` reports IDENTICAL/REBASED, the source is correct and the DIFF-module finding is
+    almost certainly fnbound pairing the wrong function (needs out/<snap>/compare.txt).
+  - frame delta > 0x40 between target and built: two functions that differ that much in stack frame
+    are very unlikely to be the same function.
+
 Reuses fnbound.collect() (which reuses gapaudit). Usage: python3 -I tools/fnlint.py <Module> [FN=Name]
 """
 import importlib.util
@@ -102,6 +109,40 @@ def const_forms(body):
     return inline, cells
 
 
+_IDENT_CACHE = None
+
+
+def identical_index(snap):
+    """{(lib, symbol): module} for every function in a module that `compare` reports IDENTICAL or
+    REBASED. Such a function is byte-exact against the image, so an identical (object, symbol) flagged
+    in a DIFF module is almost certainly a mis-pairing, not a real source diff. Needs
+    out/<snap>/compare.txt (written by `make compare|progress|metrics`); returns {} if absent, which
+    disables the cross-check rather than failing."""
+    global _IDENT_CACHE
+    if _IDENT_CACHE is not None:
+        return _IDENT_CACHE
+    idx = {}
+    snap = snap or ga.SNAP
+    cmp_path = os.path.join(ga.ROOT, "out", snap, "compare.txt")
+    if os.path.exists(cmp_path):
+        for ln in open(cmp_path):
+            m = re.match(r"(\S+)\s+(IDENTICAL|REBASED)\b", ln)
+            if not m:
+                continue
+            base, _, guid = m.group(1).partition("@")
+            try:
+                _efi, mapf = ga.built_paths(base, guid or None, snap)
+                if not mapf or not os.path.exists(mapf):
+                    continue
+                units, _ = ga.map_units(mapf)
+            except Exception:
+                continue
+            for _addr, _size, fn, lib, _asm in units:
+                idx.setdefault((lib, fn), m.group(1))
+    _IDENT_CACHE = idx
+    return idx
+
+
 def main():
     args = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
     pos = [a for a in sys.argv[1:] if "=" not in a]
@@ -116,7 +157,11 @@ def main():
     t_addr2name = {s: (paired or nm or f"{s:#x}") for s, e, nm, paired, conf, ev, idc in d["rows"]}
     b_addr2name = {v[0]: k for k, v in d["bfuncs"].items()}
 
+    ident = identical_index(args.get("SNAP"))
     print(f"# fnlint {mod}  (paired target functions; source-form hints)")
+    if not ident:
+        print("# (IDENTICAL-module cross-check disabled: no out/<snap>/compare.txt; run make compare)")
+    findings = []  # (demote, s, paired, e, conf, hints, notes)
     for s, e, nm, paired, conf, ev, idc in d["rows"]:
         if not paired or conf < 0.5:
             continue
@@ -164,10 +209,28 @@ def main():
         if len(tseq) != len(bseq):
             hints.append(f"call sites: target {len(tseq)} / built {len(bseq)} "
                          f"(helper inlined vs out-of-line, or extra/missing call)")
-        if hints:
-            print(f"  {paired}  t:{s:#x}-{e:#x}  conf {conf:.2f}")
-            for h in hints:
-                print(f"      - {h}")
+        if not hints:
+            continue
+        # Mis-pairing guards: rank down findings that are probably comparing two unrelated functions.
+        notes, demote = [], 0
+        contra = ident.get((lib, paired))
+        if contra:
+            notes.append(f"contradicted by IDENTICAL module {contra} (same object+symbol is byte-exact "
+                         f"there, so this is almost certainly a mis-pairing, not a source diff)")
+            demote = 2
+        fdelta = abs(frame(tbody) - frame(bbody))
+        if fdelta > 0x40:
+            notes.append(f"probable mis-pairing (frame delta {fdelta:#x} > 0x40)")
+            demote = max(demote, 1)
+        findings.append((demote, s, paired, e, conf, hints, notes))
+
+    for demote, s, paired, e, conf, hints, notes in sorted(findings, key=lambda f: (f[0], f[1])):
+        tag = "  [LIKELY MIS-PAIRING]" if demote else ""
+        print(f"  {paired}  t:{s:#x}-{e:#x}  conf {conf:.2f}{tag}")
+        for h in hints:
+            print(f"      - {h}")
+        for n in notes:
+            print(f"      ! {n}")
 
 
 if __name__ == "__main__":
