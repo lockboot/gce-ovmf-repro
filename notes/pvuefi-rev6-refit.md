@@ -37,6 +37,35 @@ InitRequest (838) and Pkcs7GetSigners (1259); `<ASSERT(FALSE)>` 1213; Pkcs7GetSi
 Verify BOTH instances each block: PvUefiPei (default, crypto #ifdef'd out) and a crypto consumer
 (SecurityStubDxe, -DPVUEFI_INSTANCE_CRYPT). The crypto-block relocation is behaviour-neutral.
 
+## MOVE-1 DONE (623ecd2df6, G21 rev 6 re-fit 1/4, based on c65116b47c tip)
+Shed 30 explanatory comment lines + 15 blank lines between Read(167) and PortIOCall. PortIOCall now
+DEBUG 389 / ASSERT 392/423/425 (0x185/0x188/0x1a7/0x1a9) -- MATCHES target PvUefiPei AND SecurityStubDxe.
+Write@143/Read@167 intact. No-loss held (compare 77/33/5; floor = 83 modules in
+scratchpad/noloss-floor.txt). Measurement method: `python3 tools/gapaudit.py <Module>` regenerates
+out/gapaudit/<Module>.{tgt,built}.s; grep `movl $0xNNN,%r9d` for DEBUG __LINE__ and `...,%edx` for
+ASSERT __LINE__. NB: plain llvm-objdump on the .efi shows 0 callq (TE format) -- use the gapaudit .s.
+
+## CRITICAL for MOVE 2 -- PvUefiCall needs INTERNAL RESTRUCTURE, not just repositioning
+Measured target vs built SecurityStubDxe PvUefiCall anchors (address order = control flow):
+  TARGET:  DEBUG 539(gate), ASSERT 503(SharedPA), ASSERT 504(sizeof), DEBUG 549(reqPA), ASSERT 524(SharedVA)
+  BUILT:   DEBUG 449(gate), ASSERT 459(SharedPA), ASSERT 460(sizeof), DEBUG 469(reqPA), ASSERT 479(SharedVA)
+Same address-order SEQUENCE (D,A,A,D,A) => instruction/block order already matches; ONLY the source
+__LINE__ numbers differ. But target line numbers are NON-MONOTONIC with address: the gate DEBUG is at
+line 539 while the SharedPA/sizeof asserts are at 503/504 (36/35 lines ABOVE it) and SharedVA at 524.
+So the image's SOURCE writes the shared-PA else-block (asserts 503/504, SharedVA 524) PHYSICALLY ABOVE
+the confidential gate (DEBUG 539) and the reqPA DEBUG (549). Our source has the gate FIRST (monotonic).
+To byte-match, restructure PvUefiCall to "gate-second-in-source" (behaviour identical because
+PvUefiRequestInPlace() already folds in GoneVirtual):
+  decls; if (RequestInPlace) RequestPaPtr=&mRequestPa;
+  else { if(SharedPA==0){PcdGet64; ASSERT!=0 @503; ASSERT sizeof @504; SharedVA=..} ASSERT SharedVA @524; CopyMem->shared; RequestPaPtr=&mRequestSharedPA; }
+  if (IsConfidential() && GoneVirtual()) { DEBUG @539; PvUefiPortIOCall(); return; }
+  RequestPa=*ptr; DEBUG reqPA @549; Write(0,RequestPa); poll; if(RequestInPlace)return; CopyMem back;
+Target shared-page-alloc (AllocateSharedPages, Move 3) address-order anchors: ASSERT 646(!GoneVirtual),
+651(Pages!=NULL), then DEBUG 469/478, ASSERT 488(status-check), DEBUG 610/619, ASSERT 629. Decode the
+exact internal line map from out/gapaudit/SecurityStubDxe.tgt.s before Move 3 (it is NOT the current
+source order either). 488 = ASSERT_EFI_ERROR inside MakePagesShared's caller path / AllocateSharedPages.
+NOTE: RE-FIT IS PAUSED at Move 1 (lane1 prioritized the PvUefiQueryFallbackEmulation functional item).
+
 ## Key facts / gotchas (carried from this session)
 - PERF (G84 1da43a1a67 / G85 8cc4b2c783, both merged): ONLY the two getters (GetVariable,
   GetNextVariableName) have PERF_FUNCTION_BEGIN/END, wrapped `if (!PvUefiGoneVirtual()) {...}`;
@@ -72,3 +101,5 @@ Verify BOTH instances each block: PvUefiPei (default, crypto #ifdef'd out) and a
 - no-loss baseline: ../compare-main.txt (81/29/5); the only expected DIFFs are the 4 pre-existing
   non-PvUefiLib rebase regressions (httpDynamicCommand, LinuxInitrdDynamicShellCommand, LogoDxe,
   tftpDynamicCommand).
+
+lane4 note for lane2 (rev 6 follow-up): in Tcg2Dxe the target's PvUefiStreamOut copies the buffer with SIMD movdqu/XMM where ours is scalar (+39); check the streamer's copy loop shape after the re-fit.
