@@ -131,3 +131,84 @@ Fully decoded target SecurityStubDxe. Corrections to the plan above:
   tftpDynamicCommand).
 
 lane4 note for lane2 (rev 6 follow-up): in Tcg2Dxe the target's PvUefiStreamOut copies the buffer with SIMD movdqu/XMM where ours is scalar (+39); check the streamer's copy loop shape after the re-fit.
+
+## STAGE 1 DONE (uncommitted->committing) -- PortIOCall..Call section, anchors 1-8
+Validated lane1's helper hypothesis: extracted PvUefiPlaceRequest() (asserts 503/504) and
+PvUefiRetrieveRequest() (assert 524) as STATIC helpers ABOVE PvUefiCall; clang inlines them, giving
+gate-first codegen with non-monotonic __LINE__ exactly like the image (verified masked-diff: only the
+pre-existing GoneVirtual inline/out-of-line residual differs). Moved MakePagesShared up between PortIOCall
+and the helpers (#ifdef crypto), added ASSERT_EFI_ERROR -> 488, multi-line MemEncrypt calls for spacing.
+Landed anchors (verified in SecurityStubDxe, line values match target in address order):
+  MakePagesShared SEV 469, TDX 478, ASSERT_EFI_ERROR 488 (inlined into AllocateSharedPages)
+  PlaceRequest ASSERT 503/504 ; RetrieveRequest ASSERT 524 ; PvUefiCall gate DEBUG 539, reqPA 549
+SecurityStubDxe net +132 -> +112. Baseline IDENTICAL, no-loss 77/33/5 (floor 83 held). Build fast.
+Padding method that worked: 1 "(placeholder, ours)" marker + blank lines in the #ifdef gap; multi-line
+calls + blank runs between anchors. To shift all anchors +N, add N lines above the first anchor.
+
+## REMAINING (Stage 2 + 3), source order per target:
+Stage 2 (Call..InitRequest): MOVE the crypto shared-page helpers (currently after GetFirmwareInfo) to
+BETWEEN PvUefiCall and InitRequest, #ifdef crypto:
+  MakePagesPrivate: DEBUG SEV 610, TDX 619, add ASSERT_EFI_ERROR 629.
+  AllocateSharedPages: add ASSERT(!PvUefiGoneVirtual()) 646 at TOP; DEBUG(Pages, no __LINE__); AllocatePages;
+    ASSERT(Buffer!=NULL) 651; then MakePagesShared(Buffer,Pages) [inlined]; return Buffer.
+  AllocateAndCopyToSharedPages, CopyFromSharedPages, FreeSharedPages (no __LINE__ anchors).
+  then padding to InitRequest DEBUG 812, RequestSize DEBUG 838.
+Stage 3 (InitRequest..end): variables (PERF getters already done), then #ifdef crypto VERIFY functions
+  Authenticode / Pkcs7 (ASSERT(FALSE) 1213, ASSERT 1259/1260) / X509, then GetFirmwareInfo at the END
+  (ASSERT 1414/1418). Big comment-gaps -> labelled placeholder padding (lane1 OK'd 100+ lines).
+After the coupled commit: revisit the GoneVirtual out-of-line predicate (deferred (i), now blocks
+PvUefiCall byte-exactness in SecurityStubDxe) -- phase-split FALSE(PEI)/flag(DXE), least-plumbing route,
+measure with autogenshift, coordinate placeholder balancing with lane5.
+
+## STAGE 2 DONE (0f35a261f8, rebased on 98aecaf9c2) -- shared-page helpers between Call and InitRequest
+Op A removed the shared-page helpers from the lower crypto block (kept #ifdef guarding the verify fns).
+Op B inserted them (positioned) between PvUefiCall and InitRequest. Added MakePagesPrivate ASSERT_EFI_ERROR
+(629) and AllocateSharedPages ASSERT(!PvUefiGoneVirtual()) (646); AllocateSharedPages no longer carries a
+duplicate ASSERT_EFI_ERROR (MakePagesShared's 488 is inlined in). Landed anchors, verified matching target
+in BOTH SecurityStubDxe and PvUefiPei:
+  MakePagesPrivate 610/619/629 ; AllocateSharedPages 646/651 ; InitRequest 812/838.
+InitRequest needed 2 body blanks removed (second DEBUG was +28 from first, target +26 -> 838).
+SecurityStubDxe net +112 -> +97. no-loss 78/32/5 (floor 84 held). PvUefiPei DEBUG r9d set now matches
+target except 0xad90x4 = PvUefiStreamOut/In SIMD immediate (lane5's prototype, not a __LINE__ anchor).
+
+## STAGE 3 remaining (InitRequest@838 .. end):
+Source order per target: variable services (GetVariable/SetVariable/GetNextVariableName/QueryVariableInfo/
+RegisterLockedVariable/SetMode; PERF getters already instrumented) between InitRequest and the crypto
+VERIFY block; then #ifdef crypto: PvUefiAuthenticodeVerify, PvUefiPkcs7GetSigners (ASSERT(FALSE) 1213,
+ASSERT 1259/1260), PvUefiX509GetTbsCert; then GetFirmwareInfo at the very END (ASSERT 1414/1418).
+Currently GetFirmwareInfo sits BEFORE the crypto block -> must move to the end. Big comment-gaps ->
+labelled "(placeholder, ours)" + blanks. Decode exact internal line maps for Pkcs7 (1213/1259/1260) and
+GetFirmwareInfo (1414/1418) from out/gapaudit/SecurityStubDxe.tgt.s / Tcg2Dxe.tgt.s before positioning.
+
+## STAGE 3 ANALYSIS (measured, NOT yet applied) -- per-function internal decode, not just positioning
+Compared built vs target SecurityStubDxe asserts in the variable+crypto region (edx line values, addr order):
+  TGT: [968, 1276, 978, 1107, 1327, 1347, 1213, 1259, 1260, 1294]
+  BLT: [970, 1276, 978, 1107, 1327, 1347, 1211, 1232, 1233, 1293]
+Already matching: 1276, 978, 1107, 1327, 1347 (X509 first assert, two variable-fn asserts, LogBootInfo/
+QueryFallbackEmulation-area asserts). Discrepancies to fix in Stage 3:
+  - a variable-fn assert: built 970 vs target 968 -> remove 2 lines above it (find which getter).
+  - Pkcs7 ASSERT(FALSE): built 1211 vs target 1213 -> +2 lines above it.
+  - Pkcs7 success asserts (CertStack/TrustedCert unchanged): built 1232/1233 vs target 1259/1260 ->
+    +27 lines: the image's Pkcs7GetSigners has ~25 more lines between ASSERT(FALSE) and the success
+    asserts (stripped marshalling comments). Pad inside Pkcs7 with labelled placeholders at the right spot.
+  - X509 assert: built 1293 vs target 1294 -> +1 line.
+Plus: MOVE PvUefiGetFirmwareInfo (currently before the crypto block) to the very END; its ASSERTs 1414/1418
+are measured in Tcg2Dxe/Tcg2Pei (NOT SecurityStubDxe -- dead-stripped there). Decode GetFirmwareInfo's
+internal map + the Pkcs7 gap location from out/gapaudit/{Tcg2Dxe,SecurityStubDxe}.tgt.s before editing.
+This is the FINAL stage and carries the byte check. Tree clean at stage 2 (0f35a261f8).
+
+## STAGE 3 COUPLING NOTE + Tcg2 confirmation (rebased on b6a77c40d9, floor=85 my build / main 83/27/5)
+Tcg2Dxe target confirms GetFirmwareInfo ASSERTs 1414/1418 (built currently []; ours is at src 1098,
+before the crypto block -> must move to the very END). COUPLING: the Pkcs7 success-assert +25 internal
+fix shifts everything below it by +25, including where GetFirmwareInfo lands. So do Stage 3 as ONE pass:
+ (1) variable-fn assert -2 (built 970 -> 968); find the getter and drop 2 lines above that assert.
+ (2) Pkcs7 ASSERT(FALSE) +2 (1211 -> 1213): add 2 lines above it.
+ (3) Pkcs7 success asserts +25 (1232/1233 -> 1259/1260): the image has ~25 more lines between ASSERT(FALSE)
+     and the CertStack/TrustedCert-unchanged asserts (stripped marshalling comments). Decode the exact spot
+     from SecurityStubDxe.tgt.s (between the host-call return and the result copy-back) and pad there.
+ (4) X509 assert +1 (1293 -> 1294).
+ (5) MOVE GetFirmwareInfo after LogModuleLoadEvent (the current tail: LogBootInfo 1301, QueryFallbackEmulation
+     1327, LogModuleLoadEvent 1345) and pad before it so its ASSERTs land 1414/1418 (verify in Tcg2Dxe AND
+     Tcg2Pei). Do padding LAST, after (1)-(4), since they move the tail.
+Verify final: SecurityStubDxe + PvUefiPei + Tcg2Dxe anchors all match; no-loss vs work/compare-main.txt;
+this is the stage that carries the byte check. Then revisit GoneVirtual out-of-line predicate (deferred (i)).
