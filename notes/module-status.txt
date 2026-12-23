@@ -7,7 +7,7 @@
 #   parked      the missing source is the upstream SEV-SNP/SVSM series, carried as Google's bytes (TDX focus)
 # Maintained by the integrator.
 
-BdsDxe                  remaining   BdsEntry unable-to-boot path: image reports failure to the host (PvUefiLogBootInfo event 0, port 0x504 writes 6,2,2), ours does not (lane4, G24 rev 5)
+BdsDxe                  functional  G24 revs 1-5 (incl. unable-to-boot host notify), G38, G39; CSV selection matches; residue BdsEntry +5 regalloc, __LINE__ +41, PvUefiLib StreamOut
 ConPlatformDxe          functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 DriverHealthManagerDxe  functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 Shell                   functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)

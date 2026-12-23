@@ -154,11 +154,11 @@ evidence for every row: `PATCHES.md`.
 ```
 ██████████████████████████████▓▓▓▓▓▓▓▓▓▓
 █ byte-identical rebuild       89 / 119  (75%)
-▓ functionally equivalent      29 / 119  (24%)
-░ remaining                     1 / 119  (1%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      30 / 119  (25%)
+░ remaining                     0 / 119  (0%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: BdsDxe.  
+Remaining, in progress: .  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
