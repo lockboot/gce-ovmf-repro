@@ -749,6 +749,24 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | BdsDxe (UefiBootManagerLib, PlatformBootManagerLib, X86QemuLoadImageLib) | CSM gating, host notifications via PvUefi and port 0x504, fallback-shim emulation (new library), Shell option and NvVars restore removed, `etc/uefi-ignore-injected-kernel` | GCE | critical | G24, G38, G39 |
 | QemuVideoDxe | two Google display devices (0x1ae0:0xa001/0xa002) as Bochs variants; Bochs modes 24-bit | GCE | none | G27 |
 
+SEV-SNP / SVSM code under TDX (audit, lane3; full notes in `notes/svsm-tdx-reachability.md`):
+- The upstream SVSM series and SEV-SNP code are in the image (AmdSvsmLib in SecMain, CpuMpPei, CpuDxe,
+  BootScriptExecutorDxe; SVSM calling-area handling in CcExitLib's #VC handler; RMPADJUST in MpInitLib;
+  SNP page-state/PVALIDATE in MemEncryptSevLib, also in AmdSevDxe, IoMmuDxe, FvbServicesRuntimeDxe).
+  Not reproduced (user decision: TDX is the trust focus); the baseline carries Google's bytes.
+- Verdict: no SEV/SNP/SVSM code is active on a correctly configured TD; every path is reachable but inert.
+  Paths are gated either by MemEncryptSev*IsEnabled () (FALSE on a TD) or by the #VC vector (0x1D), which a
+  TD never receives (TDX delivers #VE, 0x14). Evidence by address for SecMain, AmdSevDxe,
+  TpmMmioSevDecryptPei and MemEncryptSevLib; CcExitLib, MpInitLib/CpuMpPei/CpuDxe, IoMmuDxe,
+  FvbServicesRuntimeDxe and BootScriptExecutorDxe are inferred from the shared guard pattern (no HLIL yet).
+- The single gate is CPUID 0x8000001F (SEV bit 1 / SNP bit 3), checked after CPUID 0x80000000. In this
+  image's SecMain #VE handler CPUID is answered from a table (leaf 0x8000001F special-cased), which lane3
+  reads as part of the TD's measured launch configuration, not a live host call. RDMSR/WRMSR do go to the
+  host (TDVMCALL), so SEV_STATUS (MSR 0xC0010131) is host-controlled, but it is only read behind the CPUID
+  gate.
+- Open: the reset vector / earliest SEC was not reviewed for SEV MSR or CPUID use before the TDX path is
+  taken; the inferred modules need disassembly-level evidence.
+
 Open (found, not yet reproduced):
 - TdxDxe (G16): characterized, not byte-reproduced (lane3). Every TdxDxe.c ASSERT after line 112 is
   275 lines later in the image; the added code is a static block that -Oz inlines whole into
