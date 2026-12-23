@@ -67,21 +67,22 @@ SEV_STATUS MSR is never consulted. **All SEV/SNP/SVSM code is reachable-but-iner
 | Module | SEV/SVSM code present | Call path to it | Guard | Verdict on TDX |
 |---|---|---|---|---|
 | SecMain | SEV-ES GHCB MSR protocol (WRMSR/RDMSR 0xC0010130: 0xfffcc765, 0xfffcc801, 0xfffcf94f, 0xfffdb8cd–0xfffdb9f4); SevSnp predicate 0xfffdb917 | SEC reset -> CcExitLib #VC / VmgExit helpers | #VC is never raised on a TD (TDX delivers #VE/0x14, not #VC/0x1D); SEV helpers behind SevEs/Snp predicates | reachable but INERT; the TD runs the #VE path (0xfffce47d, #VE handler) instead. The GHCB-MSR code is SEV-only and the #VC vector is not delivered to a TD. |
-| CcExitLib (#VC handler, SVSM calling-area MSR) | [INFER] #VC handler + SVSM GHCB/call-area | IDT vector 0x1D | #VC/0x1D not delivered to a TD | [INFER] registered, never invoked -> INERT |
+| CcExitLib (#VC handler, SVSM calling-area MSR) | CONFIRMED: `AsmVmgExit` leaf (`vmgexit; ret`, e.g. CpuMpPei 0x4ec0) + GHCB MSR 0xC0010130, linked into CpuDxe/CpuMpPei/BootScriptExecutorDxe/AmdSevDxe (1 vmgexit each) | called only from the SEV-ES #VC handler / GHCB protocol, behind SevEsIsEnabled; #VC/0x1D IDT vector | #VC/0x1D not delivered to a TD; SEV-ES gate FALSE | **CONFIRMED** registered, never invoked -> INERT (disasm, item 2) |
 | AmdSevDxe | SEV detect (0x40063c..0x400650, 0x401194..); SNP page-state/validate path | AmdSevDxeEntryPoint (DEBUG "AmdSevDxeEntryPoint" 0x405d56) | entry gated by SevIsEnabled/CcProbe; SNP work gated by SevSnpIsEnabled | reachable but INERT (SevIsEnabled FALSE); on a TD its real job is the TDX memory-accept/attr path, not SEV. |
 | TpmMmioSevDecryptPei | SEV page decrypt (SetMemoryEncDec 0x8b930d; SEV detect 0x8b512c, 0x8b6419) | PEIM entry (own entry fns byte-exact) | SetMemoryEncDec / page-state gated by SevIsEnabled | reachable but INERT; module entry runs, SEV decrypt is a no-op under TDX. SEV-only module per the TDX-focus decision. |
 | MemEncryptSevLib (SetMemoryEncDec, InternalSetPageState, PVALIDATE, SnpPageStateFailureTerminate) | yes (seen in TpmMmioSevDecryptPei's link set) | callers in AmdSevDxe/IoMmuDxe/FvbServicesRuntimeDxe/TpmMmio | each entry starts with SevIsEnabled/SevSnpIsEnabled early-return | reachable but INERT (early-return when not SEV) |
-| IoMmuDxe | [INFER] SNP page-state when sharing DMA bounce buffers | IoMmuDxe entry / Map/Unmap | SevIsEnabled; on TDX uses MemEncryptTdx (your G30) instead | [INFER] SEV branch INERT; the TDX branch (MemEncryptTdx) is the active one |
-| FvbServicesRuntimeDxe | [INFER] SNP page-state when making the varstore shared | FVB init | SevIsEnabled | [INFER] INERT on TDX |
-| CpuMpPei / CpuDxe | [INFER] AmdSvsmLib (RMPADJUST/VMSA via SVSM for AP bring-up) | MpInitLib AP creation | SevSnpIsEnabled && SVSM-present | [INFER] INERT; TD AP bring-up uses the TDX mailbox, not RMPADJUST/SVSM |
-| BootScriptExecutorDxe | [INFER] AmdSvsmLib (S3 resume) | S3 boot script | SevSnpIsEnabled && SVSM-present | [INFER] INERT on TDX (and GCE ships no NV varstore/S3) |
-| MpInitLib | [INFER] RMPADJUST via SVSM | AP bring-up | SevSnpIsEnabled | [INFER] INERT |
+| IoMmuDxe | CONFIRMED: MemEncryptSevLib SEV detect (CPUID 0x8000001F @0x713, RDMSR SEV_STATUS @0x720), SEV-aware port I/O (0x730/0x7d0), SNP page-state + GHCB MSR 0xC0010130 (@0xbb4), work-area gate @0x826 | IoMmuDxe Map/Unmap -> MemEncryptSev*; on TDX uses MemEncryptTdx (G30) | SEV core @0x6f0 returns 0 on TD (CPUID 0x8000001F bit1 clear @0x719) | **CONFIRMED** SEV branch INERT; port-I/O takes non-SEV `rep ins/outs`; the TDX branch (MemEncryptTdx) is active (disasm, item 2) |
+| FvbServicesRuntimeDxe | CONFIRMED: identical MemEncryptSevLib (CPUID 0x8000001F @0x1643, RDMSR SEV_STATUS @0x1650, GHCB MSR @0x1ae4) | FVB init / varstore share | SEV core returns 0 on TD | **CONFIRMED** INERT on TDX (disasm, item 2) |
+| CpuMpPei / CpuDxe | CONFIRMED: only SEV detect (CPUID 0x8000001F) + CcExitLib `AsmVmgExit` leaf (1 vmgexit). **No RMPADJUST, no PVALIDATE, no SVSM VMSA code present at all** (byte scan) | MpInitLib AP bring-up | SEV detect FALSE on TD; #VC never delivered | **CONFIRMED** INERT; TD AP bring-up uses the TDX mailbox. *Corrects earlier [INFER]: the SVSM RMPADJUST/VMSA path is NOT compiled in* (disasm, item 2) |
+| BootScriptExecutorDxe | CONFIRMED: SEV detect + 1 CcExitLib `AsmVmgExit`; no RMPADJUST/PVALIDATE/SVSM | S3 boot script | SEV detect FALSE on TD | **CONFIRMED** INERT (and GCE ships no NV varstore/S3); no SVSM compiled in (disasm, item 2) |
+| MpInitLib | CONFIRMED (via CpuMpPei/CpuDxe above): no RMPADJUST/SVSM; SEV-ES #VC helper only | AP bring-up | SevEsIsEnabled FALSE on TD | **CONFIRMED** INERT; SVSM path not present (disasm, item 2) |
 
 ## 3. Findings to flag
 
 1. **No SEV/SNP/SVSM code is *active* on a correctly-built Intel TD.** Every path
    is gated by a `MemEncryptSev*IsEnabled()` that is FALSE, or by the #VC vector
-   that a TD never receives. The code is present (upstream, shipped) but inert.
+   that a TD never receives. The SEV/SNP code is present (upstream, shipped) but
+   inert; the SVSM VMSA/RMPADJUST code is not even compiled in (finding 6).
 
 2. **The SEV gate rests on a host-SET-at-build, measured value, not a live host
    channel.** `CPUID(0x8000001F)` comes from the TD CPUID config table
@@ -99,21 +100,36 @@ SEV_STATUS MSR is never consulted. **All SEV/SNP/SVSM code is reachable-but-iner
    SEV_STATUS without the CPUID gate first; worth a targeted check in the
    MemEncryptSevLib copies I could not read.
 
-4. **Pre-CC-type SEV code:** a TD is entered through the TDX-module reset path, so
-   the firmware executes as a TD from its first instruction and the #VE handler
-   (not #VC) is what runs; the OVMF legacy reset-vector SEV-ES detection is on the
-   non-TD entry. I did not have the ResetVector/SEC-earliest HLIL to confirm no
-   SEV MSR/CPUID executes before the TD/SEV branch; flagging as the one spot that
-   deserves direct reset-vector review. [INFER]
+4. **Pre-CC-type SEV code: CONFIRMED (was [INFER]).** Reset vector reviewed at
+   address level — see [reset-vector-tdx-review.md](reset-vector-tdx-review.md).
+   A TD enters in protected mode and branches away from the legacy/SEV real-mode
+   entry at the first instruction (`0xfffffff0`, CR0.PE). The only operations
+   before `GuestType=TDX` is set (`0xfffffa21`) are a GDT load and four
+   measured-config CPUIDs in `IsTdx` (`0xfffff9a2`: leaves 0,1,0,0x21). No RDMSR,
+   WRMSR, GHCB, TDCALL/VMCALL or fw_cfg access runs before the CC type is known.
+   `CheckSevFeatures` (CPUID 0x8000001F / RDMSR SEV_STATUS, `0xfffffbb1`) and the
+   GHCB-MSR #VC handler (`0xfffffc41`) sit on dispatch arms taken only when
+   GuestType != TDX, and would exit at the CPUID gate anyway. **No pre-CC-type
+   host-controlled input exists in the reset vector.**
 
 5. **bit 28 of CPUID(0x8000001F)** is force-set by the firmware under a feature
    flag (`*0x80d148`); it is not a SEV/SNP capability bit, so it does not affect
    SEV detection — noted only so a reader of the config isn't surprised by it.
 
+6. **The SVSM AP-bring-up / VMSA path is NOT compiled into this image** (item 2,
+   disasm). Byte scan of CpuMpPei, CpuDxe and BootScriptExecutorDxe finds **zero**
+   `RMPADJUST` (`f3 0f 01 fe`) and zero `PVALIDATE` (`f2 0f 01 ff`) instructions;
+   only AmdSevDxe has one PVALIDATE (its SNP page-validate path). This corrects the
+   earlier [INFER] that AmdSvsmLib's RMPADJUST/VMSA code was present-but-inert — it
+   is simply absent (null AmdSvsmLib instance). So there is no SVSM calling-area or
+   VMSA attack surface to reason about on this build at all; TD AP bring-up is the
+   TDX mailbox.
+
 ## Caveats
-- Verdicts for CcExitLib, IoMmuDxe, FvbServicesRuntimeDxe, CpuMpPei, CpuDxe,
-  BootScriptExecutorDxe, MpInitLib are [INFER] from the universal guard pattern;
-  they need those modules' HLIL for address-level call-path evidence.
+- RESOLVED (item 2): CcExitLib, IoMmuDxe, FvbServicesRuntimeDxe, CpuMpPei, CpuDxe,
+  BootScriptExecutorDxe, MpInitLib verdicts are now CONFIRMED from disassembly
+  (see the per-module table and findings 4/6). The earlier [INFER] caveat is
+  retired.
 - The TDX-module's exact CPUID-virtualisation policy for AMD leaf 0x8000001F
   (does it force 0, or pass the TD-config value?) is asserted from how SecMain
   consumes the config table, not from the module itself.
