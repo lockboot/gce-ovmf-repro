@@ -140,9 +140,15 @@ extracted from work/pvuefi/PvUefiPei.llvm.s (awk on callq 0x89bba4 DebugPrint th
   <ASSERT(FALSE)>   1213
   Pkcs7GetSigners   ASSERT 1259, 1260
   GetFirmwareInfo   ASSERT 1414, 1418 (TODO verify)
-Variable fns (GetVariable/Set/Next/Query/RegisterLocked/SetMode) use CUSTOM DEBUG formats (not "%a Ln%d"),
-so no Ln anchor from this scan -- get their lines from the "GetVariable(%s,%g,%d)" etc. r9d sites in
-RuntimeDxe disasm, OR from their position between InitRequest (838) and Pkcs7GetSigners (1259).
+Only the two read-path getters, PvUefiGetVariable and PvUefiGetNextVariableName, are instrumented
+with MdePkg PerformanceLib PERF_FUNCTION_BEGIN()/PERF_FUNCTION_END() (not a custom DEBUG format; the
+earlier "unrecoverable" note was wrong). SetVariable, QueryVariableInfo, RegisterLockedVariable and
+SetMode carry no PERF markers. Each macro is wrapped in an out-of-line run-time predicate (constant
+FALSE in PvUefiPei; identity still open, G84/G85 use PvUefiGoneVirtual for now). The macro calls
+LogPerformanceMeasurementEnabled (PERF_GENERAL_TYPE = 0x40), then LogPerformanceMeasurement
+(&gEfiCallerIdGuid, NULL, __FUNCTION__, 0, ID) with ID 0x30 (begin) / 0x31 (end, before the exit).
+BasePerformanceLibNull reproduces it: the DEBUG build is not LTO, so the library calls stay real.
+Structure: null-parameter early returns, PERF begin, body, single exit with PERF end. Position is still between InitRequest (838) and Pkcs7GetSigners (1259).
 BYTE-PASS METHOD: single file; lay out top-down so each fn's DEBUG lands on its target line (pad the
 preamble + inter-fn gaps; prefer turning padding into real protocol documentation for auditability). Each
 fn is already instruction-exact modulo the __LINE__ immediate, so hitting the line = byte-exact. Current
