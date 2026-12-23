@@ -1,40 +1,39 @@
 # Per-module reproduction status for modules that are NOT byte-identical (tools/progress.py reads this).
 # Byte-identical / identical-once-relocated modules come from `make compare` and are not listed here.
 #
-# Format: <module or module@FFS-GUID>  <functional|remaining|parked>  <reason>
-#   functional  built from our source with every Google change in it reconstructed (semantic); not yet byte-identical
-#   remaining   some Google behaviour in it has no source yet
-#   parked      the missing source is the upstream SEV-SNP/SVSM series, carried as Google's bytes (TDX focus)
+# Format: <module or module@FFS-GUID>  <source|remaining>  <reason>
+#   source      built from our source; not yet byte-identical (every non-exact function is a possible behaviour difference)
+#   remaining   a known piece of Google behaviour in it has no source yet
 # Maintained by the integrator.
 
-BdsDxe                  functional  G24 revs 1-6, G38 (FallbackEmulationLib behaviour confirmed against the image HLIL), G39, G94, G37 rev 5; residue BmBoot.c layout (lane4), BdsPlatform.c NvVars dead-code lines (lane3), register allocation, library order, PvUefiLib bytes
-ConPlatformDxe          functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
-DriverHealthManagerDxe  functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
-Shell                   functional  every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
-DxeCore                 functional  G43 module-load reporting
-GSetup                  functional  G20 revs 1-5; all 15 app functions byte-exact (own net 0); residue AutoGen.c +13 __LINE__ (unreferenced declarations, unidentified) and GUID pointer tables following library order (parked wall)
-LegacyBiosDxe           functional  G37 revs 1-4; every function exact, .data identical; remaining diff is call displacements from library .text order (parked class)
-PeiCore                 functional  G25 revs 1-4; every function exact, size exact, ndiff 389: placement of two tiny BaseLib functions (InternalMathLShiftU64, DisableInterrupts), library order
-PlatformPei             functional  G40 revs 1-4, G48 revs 1-2, G54 rev 2 (2 TiB unaccepted-memory split); residue PlatformInitLib IntelTdx.c +32 code-free lines (G54 rev 3), IntelTdxInitialize Status naming and assert gating (G40 rev 5), PvUefiLib bytes (lane4), G63 (MemDetect.c GCE DEBUGs); residue MemDetect.c layout (lane4), PlatformAddressWidthInitialization register allocation, PvUefiLib bytes, G65 (no dynamic MMIO window, as in the image)
-PvUefiPei               functional  G22; PvUefiLib variable functions all present (the +113 PEI GetVariable gap was a gapaudit window merging GetVariable 0x89cb7d-0x89cd58 with GetNextVariableName; lane5); residue GetVariable/GetNextVariableName null-check form, PvUefiCall +21 (GONE_VIRTUAL, 4c), PvUefiReadFeatures +4
-QemuFwCfgAcpiPlatform   functional  G19 revs 3-7 (rev 7: out-of-line GetPciInfo with growing buffer, upstream rollback, Stage1/2 and DumpBytes as in the image); 48064 vs 48000; residue register allocation/block placement (gapaudit net -16, closure 0); Size < 0x21 check meaning undecoded
-SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
-Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
-TdTcg2Dxe               functional  U23, G31, G90, G91, G93 (placeholder layout); size exact, 214/216 functions exact; residue AutoGen constructor list, library order
-TdxDxe                  functional  G16 revs 1-5, U19/U20; 64 B short; residue TdxDxeEntryPoint register allocation and stack colouring (image spills Features0; every slot maps to an existing local; lane4)
-UiApp                   functional  no Google change of its own
-Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
-PlatformDxe             functional  G32; own functions exact
-PvUefiRuntimeDxe        functional  G23 (thunk, Initialize order, runtime protocol with state machine and Commit gate, shared-mem base 0, EFIAPI helpers); the export path is inert in the image too (no writer of the count); residue: state kept as one struct in the image (.bss order, Export not constant-folded), layout (lane5)
-CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
+BdsDxe                  source      G24 revs 1-6, G38 (FallbackEmulationLib behaviour confirmed against the image HLIL), G39, G94, G37 rev 5; residue BmBoot.c layout (lane4), BdsPlatform.c NvVars dead-code lines (lane3), register allocation, library order, PvUefiLib bytes
+ConPlatformDxe          source      every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
+DriverHealthManagerDxe  source      every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
+Shell                   source      every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
+DxeCore                 source      G43 module-load reporting
+GSetup                  source      G20 revs 1-5; all 15 app functions byte-exact (own net 0); residue AutoGen.c +13 __LINE__ (unreferenced declarations, unidentified) and GUID pointer tables following library order
+LegacyBiosDxe           source      G37 revs 1-4; every function exact, .data identical; remaining diff is call displacements from library .text order
+PeiCore                 source      G25 revs 1-4; every function exact, size exact, ndiff 389: placement of two tiny BaseLib functions (InternalMathLShiftU64, DisableInterrupts), library order
+PlatformPei             source      G40 revs 1-4, G48 revs 1-2, G54 rev 2 (2 TiB unaccepted-memory split); residue PlatformInitLib IntelTdx.c +32 code-free lines (G54 rev 3), IntelTdxInitialize Status naming and assert gating (G40 rev 5), PvUefiLib bytes (lane4), G63 (MemDetect.c GCE DEBUGs); residue MemDetect.c layout (lane4), PlatformAddressWidthInitialization register allocation, PvUefiLib bytes, G65 (no dynamic MMIO window, as in the image)
+PvUefiPei               source      G22; PvUefiLib variable functions all present (the +113 PEI GetVariable gap was a gapaudit window merging GetVariable 0x89cb7d-0x89cd58 with GetNextVariableName; lane5); residue GetVariable/GetNextVariableName null-check form, PvUefiCall +21 (GONE_VIRTUAL, 4c), PvUefiReadFeatures +4
+QemuFwCfgAcpiPlatform   source      G19 revs 3-7 (rev 7: out-of-line GetPciInfo with growing buffer, upstream rollback, Stage1/2 and DumpBytes as in the image); 48064 vs 48000; residue register allocation/block placement (gapaudit net -16, closure 0); Size < 0x21 check meaning undecoded
+SecurityStubDxe         source      B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
+Tcg2Pei                 source      G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
+TdTcg2Dxe               source      U23, G31, G90, G91, G93 (placeholder layout); size exact, 214/216 functions exact; residue AutoGen constructor list, library order
+TdxDxe                  source      G16 revs 1-5, U19/U20; 64 B short; residue TdxDxeEntryPoint register allocation and stack colouring (image spills Features0; every slot maps to an existing local; lane4)
+UiApp                   source      no Google change of its own
+Tcg2Dxe                 source      U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
+PlatformDxe             source      G32; own functions exact
+PvUefiRuntimeDxe        source      G23 (thunk, Initialize order, runtime protocol with state machine and Commit gate, shared-mem base 0, EFIAPI helpers); the export path is inert in the image too (no writer of the count); residue: state kept as one struct in the image (.bss order, Export not constant-folded), layout (lane5)
+CpuMpPei@280251C4       source      single-processor copy; G51/G52 logic, no SVSM
 
 
-AmdSevDxe               functional  G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
-SecMain                 functional  U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
-CpuMpPei@EDADEB9D       functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
-CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
-IoMmuDxe                functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
-FvbServicesRuntimeDxe   functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +30, library bytes
-Tcg2ConfigPei           functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
-Tcg2PlatformPei         functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 192 B short
-TpmMmioSevDecryptPei    functional  SNP page-state reconstructed (U60-U63); 124/131
+AmdSevDxe               source      G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
+SecMain                 source      U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
+CpuMpPei@EDADEB9D       source      multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
+CpuDxe@1A1E4886         source      multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
+IoMmuDxe                source      SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
+FvbServicesRuntimeDxe   source      SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +30, library bytes
+Tcg2ConfigPei           source      SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
+Tcg2PlatformPei         source      SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 192 B short
+TpmMmioSevDecryptPei    source      SNP page-state reconstructed (U60-U63); 124/131

@@ -47,13 +47,11 @@ evidence for every row: `PATCHES.md`.
 <!-- progress:begin -->
 ```
 ██████████████████████████████▓▓▓▓▓▓▓▓▓▓
-█ byte-identical rebuild       90 / 119  (76%)
-▓ functionally equivalent      29 / 119  (24%)
-░ remaining                     0 / 119  (0%)   of which parked SEV-SNP/SVSM: 0
+█ byte-identical rebuild                       90 / 119  (76%)
+▓ built from source, not yet byte-identical    29 / 119  (24%)
+░ known behaviour gap (no source yet)           0 / 119  (0%)
 ```
 
-Remaining, in progress: .  
-Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
 
@@ -62,8 +60,9 @@ Not yet byte-identical: 29 modules, **1359680** differing bytes (=), **179** of 
 <!-- metrics:end -->
 
 **Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
-**Functionally equivalent**: built from our source with every Google change in it reconstructed, not yet
-byte-matched. **Remaining**: some behaviour still has no source.
+**Built from source, not yet byte-identical**: rebuilt from our source but not yet byte-matched; each
+non-exact function (count above) is a possible behaviour difference until it matches. **Known behaviour gap**:
+a piece of Google behaviour we have identified but not yet written.
 
 The whole image already reproduces exactly: `make baseline` builds from source, takes Google's copy of
 every module that is not yet byte-identical, and gets the target's sha256.
