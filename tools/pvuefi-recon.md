@@ -229,8 +229,8 @@ bare spins with no delay; no TimerLib edge originates in PvUefiLib code.
 ## FUNCTIONAL GAP-FILL (user pivot: functional/semantic equivalence first, byte second)
 
 Real PvUefiLib.c assert lines (union over ALL modules -- the true function span): 392/423/425
-(PortIOCall), 488 (status-check, SecurityStubDxe), 503/524 (PvUefiCall -- NOTE no 504: the sizeof
-assert does NOT exist in the image, drop it), 629/651 (shared-page alloc, SecurityStubDxe -- NOT
+(PortIOCall), 488 (status-check, SecurityStubDxe), 503/504/524 (PvUefiCall -- CORRECTED 2026-12-23: the 504 sizeof
+assert DOES exist (immediate 0x1F8 in PvUefiPei, SecurityStubDxe, PvUefiRuntimeDxe); keep it), 629/651 (shared-page alloc, SecurityStubDxe -- NOT
 646; GoneVirtual has no assert), 1213 (ASSERT(FALSE)), 1259/1260 (Pkcs7GetSigners, crypto), 1414/
 1418 (GetFirmwareInfo, Tcg2Pei/Tcg2Dxe). In PvUefiPei the PvUefiLib surface is functionally COMPLETE
 except the PortIO path (sub_89c6e6 + helper sub_89c3d0). sub_89cf72/sub_89c12d are AcpiTimerLib's
