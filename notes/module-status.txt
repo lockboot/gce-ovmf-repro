@@ -34,7 +34,6 @@ AmdSevDxe               functional  G70 live-migration variable, SNP page-state 
 SecMain                 functional  U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
 CpuMpPei@EDADEB9D       functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50)
 CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47)
-BootScriptExecutorDxe   functional  SNP page-state; real AmdSvsmLib as in the image (G47 rev 3)
 IoMmuDxe                functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
 FvbServicesRuntimeDxe   functional  SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +30, library bytes
 Tcg2ConfigPei           functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short

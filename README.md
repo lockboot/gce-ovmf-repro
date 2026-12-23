@@ -153,8 +153,8 @@ evidence for every row: `PATCHES.md`.
 <!-- progress:begin -->
 ```
 ██████████████████████████████▓▓▓▓▓▓▓▓▓▓
-█ byte-identical rebuild       88 / 119  (74%)
-▓ functionally equivalent      31 / 119  (26%)
+█ byte-identical rebuild       89 / 119  (75%)
+▓ functionally equivalent      30 / 119  (25%)
 ░ remaining                     0 / 119  (0%)   of which parked SEV-SNP/SVSM: 0
 ```
 
