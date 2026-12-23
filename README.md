@@ -154,13 +154,13 @@ evidence for every row: `PATCHES.md`.
 
 <!-- progress:begin -->
 ```
-██████████████████████████████▓▓▓▓▓▓▓▓▓▓
+██████████████████████████████▓▓▓▓▓▓▓▓▓░
 █ byte-identical rebuild       89 / 119  (75%)
-▓ functionally equivalent      29 / 119  (24%)
-░ remaining                     1 / 119  (1%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      27 / 119  (23%)
+░ remaining                     3 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: QemuFwCfgAcpiPlatform.  
+Remaining, in progress: PvUefiPei, PvUefiRuntimeDxe, QemuFwCfgAcpiPlatform.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
