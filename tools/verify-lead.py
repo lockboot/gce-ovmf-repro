@@ -212,6 +212,12 @@ def verify(info, fn):
         r["verdict"] = "MIS-PAIRED"
         r.setdefault("notes", []).append(
             f"contradicted: (object {lib}, {fn}) is byte-exact in IDENTICAL/REBASED module {r['contra']}")
+    elif len(body) < ga.MIN_ANCHOR:
+        # too short to anchor/locate reliably (masked_run needs >= MIN_ANCHOR, fnbound rarely pairs
+        # them); a tiny body "matches anywhere", so any non-exact verdict here is noise.
+        r["verdict"] = "UNVERIFIABLE-TINY"
+        r.setdefault("notes", []).append(
+            f"{len(body)} insns < MIN_ANCHOR {ga.MIN_ANCHOR}: cannot locate a reliable target window")
     elif r["line_only"]:
         r["verdict"] = "LAYOUT-ONLY"
     elif twin and r["reg_ratio"] >= 0.95 and r["reg_maxrun"] <= 5:

@@ -48,17 +48,17 @@ evidence for every row: `PATCHES.md`.
 ```
 ██████████████████████████████▓▓▓▓▓▓▓▓▓▓
 █ byte-identical rebuild       90 / 119  (76%)
-▓ functionally equivalent      28 / 119  (24%)
-░ remaining                     1 / 119  (1%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      29 / 119  (24%)
+░ remaining                     0 / 119  (0%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: PlatformPei.  
+Remaining, in progress: .  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
 
 <!-- metrics:begin -->
-Not yet byte-identical: 29 modules, **1360282** differing bytes (+10), **182** of 10083 functions not exact (=) (as of 2026-12-23T23:12Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
+Not yet byte-identical: 29 modules, **1359680** differing bytes (-602), **180** of 10081 functions not exact (-2) (as of 2026-12-23T23:28Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
 <!-- metrics:end -->
 
 **Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
