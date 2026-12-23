@@ -90,6 +90,8 @@ Review:
   stable202302 build of this firmware would carry that bug; GCE's image does not.
 - **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
   `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
+  when the host sets `etc/csm-boot`, BDS also skips the UEFI platform-recovery and default-boot
+  fallback after a failed boot (G24 rev 6);
   plus `etc/networking`, which decides whether the virtio-net driver loads (G5; reproduced).
 - **Host-controlled ACPI PCI resource windows sit outside the attestation** (G19; confirmed end to end): the loader measures the ACPI blobs into RTMR0
   (EV_PLATFORM_CONFIG_FLAGS, "ACPI DATA") when they are downloaded, before the GCE commands
