@@ -73,6 +73,12 @@ Review:
 - **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
   `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
   plus `etc/networking`, which decides whether the virtio-net driver loads (G5; reproduced).
+- **ACPI PCI resource windows may sit outside the measurement** (G19; reported, being verified): the
+  ACPI loader patches PCI _CRS windows from the separate fw_cfg file `etc/pci-crs-whitelist` into the
+  tables after measuring only the `etc/table-loader` command blob, so the host could change the windows
+  the OS trusts without changing the measurement. Lane3 is checking whether anything else covers them.
+- **Host-supplied measured-boot events** (U28; upstream): PlatformPei turns fw_cfg
+  `opt/org.tianocode/sp800155evt/%d` files into SP800-155 platform-ID events for the TPM event log.
 - **Host confines PCI MMIO allocation** (G36; reconstructed): PciHostBridgeDxe allocates 32-bit PCI
   MMIO only inside windows the host lists in fw_cfg `etc/pci-crs-whitelist`.
 - **Host-driven ACPI table loader extended** (G19; observed): QemuFwCfgAcpiPlatform accepts new GCE
