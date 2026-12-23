@@ -125,6 +125,179 @@ Two reusable techniques that turned ~90% -> instruction-exact:
 The transport SPINE is now done: PvUefiRead/Write (exact), InitRequest (exact), PvUefiCall (live logic
 exact; dead PortIO gate elided -- byte-only), all leaves functionally correct.
 
+## PvUefiLib.c SOURCE-LINE MAP (for the byte pass -- position each fn so __LINE__ matches)
+
+Confirmed source lines of PvUefiLib.c functions (DEBUG "%a Ln%d" r9d immediates + ASSERT lines),
+extracted from work/pvuefi/PvUefiPei.llvm.s (awk on callq 0x89bba4 DebugPrint thunk):
+  PvUefiWrite       DEBUG line 143
+  PvUefiRead        DEBUG line 167
+  PvUefiPortIOCall  DEBUG 389; ASSERT 392 (data==1), 423 (data==1), 425 (data==portio_size)
+  <status check>    ASSERT 488 (!(Status<0))
+  PvUefiCall        ASSERT 503 (SharedPA!=0), 504 (sizeof<=SharedMemSize), 524 (SharedVA!=NULL);
+                    DEBUG 539 (PortIO-gate trace), 549 (RequestPA trace)
+  <shared-page alloc> ASSERT 629 (!(Status<0)), 646 (!PvUefiGoneVirtual()), 651 (Pages!=NULL)
+  InitRequest       DEBUG 812 (PVUEFI_CALL=%d), 838 (RequestSize)
+  <ASSERT(FALSE)>   1213
+  Pkcs7GetSigners   ASSERT 1259, 1260
+  GetFirmwareInfo   ASSERT 1414, 1418 (TODO verify)
+Variable fns (GetVariable/Set/Next/Query/RegisterLocked/SetMode) use CUSTOM DEBUG formats (not "%a Ln%d"),
+so no Ln anchor from this scan -- get their lines from the "GetVariable(%s,%g,%d)" etc. r9d sites in
+RuntimeDxe disasm, OR from their position between InitRequest (838) and Pkcs7GetSigners (1259).
+BYTE-PASS METHOD: single file; lay out top-down so each fn's DEBUG lands on its target line (pad the
+preamble + inter-fn gaps; prefer turning padding into real protocol documentation for auditability). Each
+fn is already instruction-exact modulo the __LINE__ immediate, so hitting the line = byte-exact. Current
+state: PvUefiWrite DEBUG at line 112 (need +31 preamble), PvUefiRead at 121 (need 167). Build top-down:
+preamble->Write@143, gap->Read@167, gap->PortIOCall@389, ... (cumulative, stable). Verify each via
+`make libobj ... FUNC=<name>` (the r9d immediate flips movl $0x8f when line>127) + re-fnmatch G23.
+Also needed per fn: guard nesting (not combined-mask) + sizeof() not literals + non-static globals for
+cmp-$0 (see tools/reconstruct-module.md levers 7-10).
+
+## G22 PvUefiPei -- FULLY DECODED, ready to implement (small module)
+
+PvUefiPei is a thin PEIM that publishes the EFI_PEI_READ_ONLY_VARIABLE2_PPI backed by PvUefiLib:
+- Entry (_start sub_89c27e -> ctor list -> sub_89a01d(&data_89e150, PeiServices)); sub_89a01d =
+  (*PeiServices)->InstallPpi(PeiServices, PpiList) [GetPeiServicesTablePointer+0x18]. So the real module
+  entry = `return PeiServicesInstallPpi(&mPpiList);`.
+- PPI descriptor data_89e150 = { Flags=0x80000010 (PPI | TERMINATE_LIST), Guid=&gEfiPeiReadOnlyVariable2PpiGuid
+  (data_89e00c), Ppi=&mPpi (data_89e140) }.
+- mPpi (data_89e140) = { GetVariable = sub_89cf2f, GetNextVariableName = sub_89cf58 }.
+- Wrappers (EFIAPI, drop the PPI `This`): sub_89cf2f(This,Name,Guid,Attr,DataSize,Data) ->
+  PvUefiGetVariable(Name,Guid,Attr,DataSize,Data) [sub_89cb7d]; sub_89cf58(This,NameSize,Name,Guid) ->
+  PvUefiGetNextVariableName(NameSize,Name,Guid) [sub_89cd59].
+INF: MODULE_TYPE=PEIM, ENTRY_POINT=<entry>, [LibraryClasses] PeimEntryPoint/PeiServicesLib/PvUefiLib/
+DebugLib/BaseLib (+ whatever PvUefiLib pulls), [Ppis] gEfiPeiReadOnlyVariable2PpiGuid PRODUCES, [Depex]
+TBD (likely gEfiPeiMemoryDiscoveredPpiGuid or TRUE). FILE_GUID from the target PvUefiPei FFS. Replaces the
+F4 binary stand-in once built from source.
+
+## *** MAJOR CORRECTION (G21 rev 2): "UsePortIoCall" was EfiGoneVirtual; PortIOCall is the RUNTIME path ***
+
+Earlier notes calling the second request-placement predicate "PvUefiUsePortIoCall" (and the PvUefiConfig.c
+feature-lib stand-in) were WRONG. The decode:
+- DXE RequestInPlace (sub_40550a) = `!PvUefiIsConfidential() || EfiGoneVirtual()`. sub_4054ea=IsConfidential,
+  sub_4043ee = `EfiGoneVirtual()` = returns data_4090b2, the UefiRuntimeLib gone-virtual flag. sub_404167
+  (the registrar) is UefiRuntimeLib's RuntimeDriverLibConstruct (asserts "RuntimeLib.c"): it CreateEvent()s
+  the SVAM handler sub_404144 (gRT ConvertPointer + data_4090b2=1) and the EBS handler sub_40413c. So
+  data_4090b2 is UefiRuntimeLib's own flag, NOT a GCE feature predicate.
+- PEI RequestInPlace (sub_89cf0c) = just `!IsConfidential()` -- NO second term. Same source
+  `!IsConfidential() || EfiGoneVirtual()` folds in PEI (EfiGoneVirtual constant there) and stays live in DXE.
+- DXE PvUefiCall (sub_404a42) FIRST gate = `if (PvUefiIsConfidential() && EfiGoneVirtual()) { DEBUG; PvUefiPortIOCall(); return; }`.
+  => PvUefiPortIOCall (sub_4048a7 DXE / sub_89c6e6 PEI, zmm/AVX-512 TDCALL streaming) is NOT dead code: it is
+  the RUNTIME CONFIDENTIAL TRANSPORT, used after SetVirtualAddressMap on a SEV/TDX guest when the
+  boot-services doorbell/shared-alloc path is gone. (PATCHES G21 "PortIOCall gated off, not reconstructed"
+  note is wrong -- it's reachable at runtime; its streaming body is still TODO.)
+Fix applied in PvUefiLib.c: RequestInPlace + PvUefiCall gate now use EfiGoneVirtual(); removed
+PvUefiUsePortIoCall + PvUefiConfig.c; added UefiRuntimeLib dep. RequestInPlace stays byte-exact; 126/150.
+CONSEQUENCE for lane1: the mystery "feature/telemetry lib" edge for this predicate is actually UefiRuntimeLib
+(EfiGoneVirtual). A real telemetry lib may still exist for the 0x30/0x31 variable-telemetry gates
+(sub_4058a2 __pure->0), but the request-placement predicate is NOT it. PEI/DXE note: UefiRuntimeLib is
+DXE-only -> when G22 PvUefiPei (a PEIM) links PvUefiLib, EfiGoneVirtual needs a PEI-safe resolution (the ||
+term folds). Handle at G22.
+
+## CRYPTO API DONE (functional) -- Secure Boot verification delegated to the host (CallCodes 6/7/8)
+
+Implemented in PvUefiLib.c (all EFIAPI, match PvUefiLib.h protos): PvUefiAuthenticodeVerify (sub_407002,
+code 6), PvUefiPkcs7GetSigners (sub_407174, code 7), PvUefiX509GetTbsCert (sub_407462, code 8). SECURITY:
+GCE routes BaseCryptLib's Authenticode/PKCS7/X509 to the hypervisor -- the host performs Secure Boot
+signature verification for the guest. Pattern (from SecurityStubDxe decode): stage each input buffer to
+shared pages -> PvUefiInitRequest(code) -> marshal ptrs+sizes into the request union -> PvUefiCall ->
+read back -> free. Request union arms added (offsets from the stores to data_4192e0 base+0x10):
+  AuthenticodeVerify: +0x10 AuthData, +0x18 DataSize, +0x20 TrustedCert, +0x28 CertSize, +0x30 ImageHash,
+    +0x38 HashSize, +0x40 Time (EFI_TIME 16 bytes, guest clock for cert validity).
+  Pkcs7GetSigners: +0x10 P7Data, +0x18 P7Length, +0x20 CertStack, +0x28 BufferSize, +0x30 TrustedCert,
+    +0x38 CertSize. ASSERT(both CertStack/TrustedCert NULL or both set) = 1213; on success ASSERT BufferSize
+    /CertSize unchanged (1259/1260); copy results back; call only happens when CertStack|TrustedCert != 0.
+  X509GetTbsCert: +0x10 Cert, +0x18 CertSize, +0x20 TbsCert (host ptr into shared Cert), +0x28 TbsCertSize.
+    On success *TBSCert = Cert + (host TbsCert - sharedCert) -- pointer translated back to caller's buffer.
+Shared-page helpers added (from sub_406ceb/406b57/406dab/406d73): AllocateSharedPages (AllocatePages +
+MakePagesShared; ASSERT Buffer!=NULL 651, ASSERT_EFI_ERROR 488), AllocateAndCopyToSharedPages (in-place if
+!IsConfidential), CopyFromSharedPages (back-copy if confidential), FreeSharedPages (MakePagesPrivate +
+FreePages), MakePagesShared/MakePagesPrivate (DEBUG __func__ "MakePagesShared"/"MakePagesPrivate").
+  MakePagesShared  = SEV MemEncryptSevClearPageEncMask(0,addr,pages) + TDX MemEncryptTdxSetPageSharedBit.
+  MakePagesPrivate = SEV MemEncryptSevSetPageEncMask   + TDX MemEncryptTdxClearPageSharedBit.
+All compile into PvUefiLib.obj (71/141/53 insns); dead-stripped in G23 (not called there), live for
+SecurityStubDxe. ASSERT(FALSE) line 1213 = the Pkcs7 both-null-or-set guard.
+
+*** NEW SHARED-LIB DEP: PvUefiLib -> MemEncryptTdxLib (crypto make-shared/private path) ***
+Added MemEncryptTdxLib to PvUefiLib.inf [LibraryClasses] (also PrintLib for GetFirmwareInfo). The TDX
+make-shared/private goes through MemEncryptTdxSetPageSharedBit/ClearPageSharedBit, which wrap
+BaseMemEncryptTdxLib's SetMemorySharedOrPrivate -- the function lane3 is reconstructing for G16. So the
+crypto path makes PvUefiLib (hence SecurityStubDxe + any crypto consumer) link BaseMemEncryptTdxLib,
+contradicting the earlier "only TdxDxe/IoMmuDxe" assumption. Flagged to lane1 (DSC) + lane3 (lib owner).
+TimerLib: PvUefiLib does NOT call MicroSecondDelay/GetPerformanceCounter -- Call/PortIOCall poll loops are
+bare spins with no delay; no TimerLib edge originates in PvUefiLib code.
+
+## FUNCTIONAL GAP-FILL (user pivot: functional/semantic equivalence first, byte second)
+
+Real PvUefiLib.c assert lines (union over ALL modules -- the true function span): 392/423/425
+(PortIOCall), 488 (status-check, SecurityStubDxe), 503/524 (PvUefiCall -- NOTE no 504: the sizeof
+assert does NOT exist in the image, drop it), 629/651 (shared-page alloc, SecurityStubDxe -- NOT
+646; GoneVirtual has no assert), 1213 (ASSERT(FALSE)), 1259/1260 (Pkcs7GetSigners, crypto), 1414/
+1418 (GetFirmwareInfo, Tcg2Pei/Tcg2Dxe). In PvUefiPei the PvUefiLib surface is functionally COMPLETE
+except the PortIO path (sub_89c6e6 + helper sub_89c3d0). sub_89cf72/sub_89c12d are AcpiTimerLib's
+constructor, NOT PvUefiLib. The PortIO streaming primitive sub_899d51 = __tdcall(0xffffffcc) (TDX
+TDCALL confidential I/O); PortIOCall is gated off (PvUefiUsePortIoCall reads a runtime flag = 0) so
+it never executes in this config -- lowest functional priority.
+
+*** DONE: PvUefiGetFirmwareInfo (sub_8cda3a, Tcg2) -- LIVE, measured boot ***
+Returns a cached CHAR16* built on first call: reads host variable L"FirmwareVersion" (vendor GUID
+A2858E46-A37F-456A-8C79-0C1FE48BEAAE, 4-byte UINT32 version) via PvUefiGetVariable; version!=0 ->
+UnicodeSPrint(buf,0x80,L"GCE Virtual Firmware v%u",version); version==0 or NOT_FOUND -> L"". ASSERTs:
+ASSERT_EFI_ERROR when status is an error other than NOT_FOUND (1414); ASSERT(DataSize==4) (1418).
+Added to PvUefiLib.c (+ PvUefiLib.h proto) with 3 non-static globals (mFirmwareInfo[0x40] CHAR16,
+mFirmwareInfoInitialized, mFirmwareVersionPresent) and a STATIC CONST GUID. New dep: PrintLib
+(UnicodeSPrint) -> added to PvUefiLib.inf [LibraryClasses]. Builds; dead-stripped in G23 (unreferenced
+there), lives for Tcg2 consumers. EFIAPI, returns CHAR16*.
+
+*** BUILD FINDING: non-static globals MUST be uniquely named (EDK2 libs collide) ***
+The image's PvUefiLib globals are non-static, but the build has -fno-common -> a non-static global
+with no initializer is a STRONG definition. EDK2's TDX IoLib (BaseIoLibIntrinsic/IoLibInternalTdx.c)
+defines its OWN non-static `mTdxEnabled`, so our non-static `mTdxEnabled` caused ld.lld "duplicate
+symbol". Google's PvUefiLib uses unique names; reconstruction must too. Renamed mTdxEnabled/mTdxChecked
+-> mPvUefiTdxEnabled/mPvUefiTdxChecked (codegen unchanged -> TdxEnabled stays byte-exact). Prefix any
+other non-static PvUefiLib global that clashes similarly.
+
+## BYTE-PASS IN PROGRESS -- 6 PvUefiLib fns certified byte-exact (24-init-211, rebased tree)
+
+Verified via a direct masked compare (mnemonic+immediate, rip-disp/call-rel masked) of each fn's
+libobj disasm against the TARGET PvUefiRuntimeDxe.efi at its known RVA (tgt.s). NOT the funcmatch
+heuristic -- that re-maps greedily by address and MIS-PAIRS fns after any .text layout shift (it
+showed Write/Read at bogus 0x449a and IsConfidential as "15 insns"; ignore its per-fn labels when
+layout moved, trust the masked RVA compare). BYTE-EXACT now: PvUefiWrite(@449a,DEBUG line143),
+PvUefiRead(@44ee,line167), PvUefiMaxDataSize(@4c21), PvUefiIsConfidential(@54ea),
+PvUefiRequestInPlace(@550a), PvUefiTdxEnabled(@4111). Plus already-exact NegotiateFeatures/
+ReadFeatures/WriteFeatures. G23 matching insns 5920 -> 5927; funcmatch 123 -> 126/150.
+
+*** KEY FINDING -- calling convention is MIXED; the void-returning predicates are EFIAPI (ms_abi) ***
+Transport PvUefiWrite/PvUefiRead take args in edi/esi => SysV (confirmed). But the void->BOOLEAN
+predicates PvUefiIsConfidential / PvUefiTdxEnabled / PvUefiUsePortIoCall are EFIAPI (ms_abi). Tells:
+  - a CALLER reserves 0x20 MS-ABI shadow space (subq $0x28 frame) iff it calls an ms_abi fn.
+    PvUefiRequestInPlace matched ONLY after its callees (IsConfidential/UsePortIoCall) were made
+    EFIAPI -> caller then emits subq $0x28 (was the minimal `pushq %rax;...;popq %rcx`).
+  - an ms_abi fn must PRESERVE rsi/rdi (non-volatile in MS-ABI, volatile in SysV). IsConfidential as
+    EFIAPI added `pushq %rsi;pushq %rdi` at entry because it called a SysV PvUefiTdxEnabled (which
+    clobbers them); making TdxEnabled EFIAPI too (so it preserves rsi/rdi) removed the push -> exact.
+    (MemEncryptSevIsEnabled is already EFIAPI in EDK2, which is why IsConfidential's own frame = 0x28.)
+RULE: mark PvUefiLib's void-returning predicate/state helpers EFIAPI; keep arg-taking static transport
+(Write/Read) SysV. Re-check each via the masked RVA compare -- shadow frames + rsi/rdi saves are the tell.
+
+*** KEY FINDING -- module-state globals are NON-STATIC (external linkage) ***
+Dropped STATIC from mRequest/mRequestPa/mRequestSharedPA/mRequestSharedVA/mFeatures/mTdxChecked/
+mTdxEnabled. A STATIC BOOLEAN lets clang assume {0,1} and compile `!mTdxChecked` as `cmpb $1;jne`;
+the image does `cmpb $0;je` (can't assume) => the global is non-static. This flipped TdxEnabled to
+exact and left the other fns exact. (recon-module lever 10.) Declaration order still sets .bss layout.
+
+*** CORRECTION -- PvUefiMaxDataSize returns UINT32 (not UINTN); PvUefiUsePortIoCall reads a global ***
+- PvUefiMaxDataSize: return type UINT32 (+ UINT32 locals) => target's 32-bit `cmovael` (UINTN forced
+  64-bit `cmovaeq`). The eax write zero-extends for callers; GetVariable/Set/Query improved for free.
+- PvUefiUsePortIoCall target @43ee = `movb <global>,%al; retq` -- it RETURNS A RUNTIME GLOBAL BYTE,
+  not a constant FALSE. (It lives in PvUefiConfig.obj = my GCE-feature-lib stand-in, so it does not
+  change PvUefiLib.obj bytes; fix its body to `return mPortIoEnabled;` when pinning that lib. The dead
+  branches survive either way -- non-constant across the TU boundary.)
+
+LAYOUT GOTCHA: an `EFIAPI` line (or any line) added ABOVE a positioned DEBUG shifts its __LINE__ by 1.
+Adding EFIAPI to the UsePortIoCall fwd-decl (line ~129, above Write) bumped Write 143->144/Read->168;
+reclaimed one preamble line to restore. Re-verify positioned fns after ANY edit above them.
+
 ## G23 FIRST BUILD (PvUefiRuntimeDxe from source)
 
 Builds + links PvUefiLib. fnmatch: 117/145 functions exact; target 7426 insns / built 6499 / 5725 match.
@@ -473,3 +646,42 @@ NEXT ACTIONS (in order):
   4. PvUefiRuntimeDxe from source (G23) as first proof (smallest consumer); then PvUefiPei (G22); drop
      each from extract-blobs.py (tell peer to mirror). PCDs/PlatformPei/DxeIpl are the PEER's, not mine.
   5. Per piece: make compare IDENTICAL (or baseline-blobs tracks it), send peer SHA + baseline line.
+
+## PvUefiLib.c file header (moved here from the source in G21 rev 4 so the image's __LINE__ anchors fit)
+
+# PvUefiLib.c @file header prose (relocated for rev 4 line-layout; merge into tools/pvuefi-recon.md)
+
+(Moved out of PvUefiLib.c so the source-line layout can be fitted to the image's __LINE__
+anchors. The .c keeps a terse header pointing here.)
+
+## Overview
+PvUefiLib is the guest end of a host-call channel GCE's confidential-VM firmware uses in place of
+an in-guest variable store: UEFI variable reads/writes, mode transitions, locked-variable
+registration and Authenticode checks are marshalled into a shared request block and serviced by the
+hypervisor. Reconstructed from the published GCE TDX firmware (no vendor source).
+
+## Two instances, one file
+Single translation unit built as two library instances. In the image PvUefiGoneVirtual and the
+request-placement/doorbell path are byte-identical across module types, so they are shared verbatim;
+the only variation is the Secure Boot crypto block, wrapped in #ifdef PVUEFI_INSTANCE_CRYPT (set via
+that INF's [BuildOptions] -D; one object per instance as in the image):
+  - default (PvUefiLib.inf, BASE): crypto out, no MemEncryptTdxLib. Every consumer uses it (PEI,
+    DXE_CORE, DXE driver/runtime, app), including PvUefiRuntimeDxe.
+  - CRYPT (PvUefiCryptLib.inf): adds host-delegated Authenticode/PKCS7/X509 (MemEncryptTdxLib);
+    SecurityStubDxe only.
+
+## Transport
+Register block of 32-bit I/O ports at PVUEFI_IO_BASE (0xAD80), 0xAD80 + 4*Reg: Reg 0 =
+doorbell/status (write request PA to kick; read low 2 bits, 2 = busy), Reg 3 = feature word
+(BIT16/BIT17 select payload and request-block size), Reg 4 (0xAD90) = presence magic (0x1C2198CB) /
+PortIO channel. Under TDX the IoLib routes each access through #VE so the host observes every
+doorbell and poll. The confidential runtime transport (post-SetVirtualAddressMap) streams the
+request in XMM registers via TDCALL leaf 0xFFFFFFCC (PvUefiPortIOCall), never through host RAM.
+
+## Request block / layout note
+PVUEFI_REQUEST_V1 (exactly 0x145b0 bytes) is a fixed shared global (0x10-byte header + per-call
+union); on SEV/TDX it is copied to PcdOvmfPvUefiSharedMemBase and back. Functions are reconstructed
+body-first to be instruction-exact; the source-line layout is then FITTED so each DEBUG/ASSERT
+__LINE__ immediate matches the image (clang emits __LINE__ as a literal .text operand). The source
+line of every traced function is therefore load-bearing -- do not reflow, renumber, or reorder
+functions without re-running the build-diff. See the SOURCE-LINE MAP (anchors) in this file.
