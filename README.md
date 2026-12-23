@@ -58,6 +58,8 @@ Critical:
   crosses it.
 - **GSetup** (G20; reconstructed, not yet byte-identical): enrolls PK, KEK, db, dbx, MokList and
   MokListX from files under `EFI\Google\GSetup` on a disk, and sets up boot entries, when PK is not set.
+- **Host decides which TD memory SEC accepts** (G54; reconstructed): SEC accepts only unaccepted memory
+  ranges the host flags (resource attribute bit 28) in the TD HOB, up to 2 TiB.
 - **TdxDxe adds TDX features not in upstream** (G16; source reconstructed, functionally equivalent): at boot the
   firmware generates a TD report, shares a buffer with the host and asks the VMM for a TD quote
   (GetQuote), then unshares and frees the buffers, so the guest keeps nothing from the round trip. It

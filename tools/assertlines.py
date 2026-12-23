@@ -12,7 +12,7 @@ import re
 import struct
 import sys
 
-INS = re.compile(r"^\s+([0-9a-f]+):\s+(\S+)\s*(.*)$")
+INS = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$")
 
 
 def cstrings(pe):
