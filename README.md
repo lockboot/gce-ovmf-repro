@@ -47,8 +47,8 @@ Critical:
   guest's clock is sent along. UEFI variables are also served by the host. In the TDX threat model the
   host is untrusted, so the host decides what passes Secure Boot.
 - **Host supplies the measured firmware version** (G21): PvUefiLib reads the host variable
-  `FirmwareVersion` and builds the "GCE Virtual Firmware v%u" string that the TPM code measures, so the
-  host chooses what goes into that measurement.
+  `FirmwareVersion` and builds the "GCE Virtual Firmware v%u" string, which Tcg2Pei extends into PCR0 as
+  the CRTM version (G44) in place of the built-in version string, so the host chooses that PCR0 event.
 - **TDX shared/private page conversion rewritten** (G30; reproduced): BaseMemEncryptTdxLib retries the
   MapGPA host call itself and re-accepts pages directly instead of through the memory-accept protocol;
   this code decides how guest memory is handed to and taken back from the host.
