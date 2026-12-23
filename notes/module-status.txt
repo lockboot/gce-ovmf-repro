@@ -31,7 +31,7 @@ CpuDxe@6490F1C5         functional  single-processor copy; G51-G53; real AmdSvsm
 
 
 AmdSevDxe               functional  G70 live-migration variable, SNP page-state (G47 rev 2); own net -2; residue PvUefiLib bytes
-SecMain                 functional  SVSM discovery, CAA MSR filter, SNP page-state via AmdSvsmLib (U51, U59, U60-U63); 274/282
+SecMain                 functional  U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
 CpuMpPei@EDADEB9D       functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50)
 CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47)
 BootScriptExecutorDxe   functional  SNP page-state; real AmdSvsmLib as in the image (G47 rev 3)
