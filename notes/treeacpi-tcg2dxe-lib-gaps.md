@@ -17,6 +17,32 @@ TPM/CC-measuring module (Tcg2Dxe etc.) -> full no-loss check required; (2) remov
 STATIC to force out-of-line RISKS the GenFw/LTO clean-build break hit in G19 rev 3.
 Recommend: coordinate before touching; low value (own already exact).
 
+### UPDATE: it is a BEHAVIOUR difference (dual measurement), likely GCE-modified
+Decoded the target's two functions from lane3 HLIL (TrEEAcpi.txt sub_2b8d=138,
+sub_2d97=57).
+- sub_2b8d = TpmMeasureAndLogData (dispatcher). If the CcMeasurement protocol is
+  located: MapPcrToMrIndex(PcrIndex) (Cc-only fn, at +0x18) -> build event with the
+  MrIndex + EventType -> CcProtocol->HashLogExtendEvent (+0x10) [extends the RTMR],
+  THEN `return sub_2d97(...)`. So after the Cc measurement it ALSO does the Tcg2
+  measurement. If Cc is NOT located: sub_2d97 (Tcg2), with an older-EFI_TCG (+0x20)
+  Tpm1.2 fallback. Net: Tcg2 is ALWAYS measured; Cc is measured ADDITIONALLY when
+  present.
+- sub_2d97 = Tpm20MeasureAndLogData (Tcg2): LocateProtocol(Tcg2), build {PcrIndex,
+  EventType} event, Tcg2->HashLogExtendEvent (+0x10).
+OURS (SecurityPkg/.../DxeTpmMeasurementLib.c, PRISTINE upstream - last commit
+8c06c53b58 "Support CcMeasurementProtocol", i.e. the Cc-XOR-Tpm2 rework): if Cc
+present -> CcMeasureAndLogData ONLY (return); else Tpm20, fallback Tpm12. So ours
+measures to Cc XOR Tcg2, never both.
+=> BEHAVIOUR DIFF: on a TD (Cc + vTPM Tcg2 both present) the image extends BOTH the
+   RTMR (mapped from the PcrIndex) AND the vTPM PCR; ours extends only the RTMR. This
+   is a GCE modification of DxeTpmMeasurementLib (upstream is Cc-XOR); need to confirm
+   no LATER upstream commit (couldn't check upstream HEAD locally). If none -> G-row
+   reconstruction of the shared lib; if an upstream commit matches -> U-backport.
+IMPACT ON G19: the fw_cfg/ACPI blobs are still measured into RTMR0 by BOTH versions
+   (Cc path present in both), so the G19 RTMR finding stands. The image ADDITIONALLY
+   logs them to the vTPM; our reconstruction currently omits that second leg. Shared
+   lib (4 consumers) -> integrator sign-off + no-loss + security note before changing.
+
 ## Tcg2Dxe - AmdSvsmLib is NOT the gap (contra the component-override hypothesis)
 gapaudit: own net -50 (built has 50 MORE -> not missing own code); closure +291.
 AmdSvsmLib: only 16 unattributed target insns (t:0xf32, AmdSvsmLib.c '((BOOLEAN)(0==1))'
