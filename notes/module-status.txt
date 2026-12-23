@@ -32,13 +32,13 @@ CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVS
 CpuDxe@6490F1C5         functional  single-processor copy; G51-G53 logic, no SVSM
 
 
-AmdSevDxe               parked      G41 done; SEV-SNP page-state / SVSM libraries
-SecMain                 parked      G54, U51, U59 done (SVSM discovery, CAA MSR filter exact); SNP page-state path to confirm
+AmdSevDxe               functional  SNP page-state reconstructed (U60-U63; DXE uses the raw PVALIDATE path, G47); 150/170
+SecMain                 functional  SVSM discovery, CAA MSR filter, SNP page-state via AmdSvsmLib (U51, U59, U60-U63); 274/282
 CpuMpPei@EDADEB9D       functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50)
 CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47)
-BootScriptExecutorDxe   parked      CcExitLib SVSM parts (U29 done)
-IoMmuDxe                parked      SEV-SNP page-state code (G30 functions exact)
-FvbServicesRuntimeDxe   parked      SEV-SNP page-state code
+BootScriptExecutorDxe   functional  SNP page-state reconstructed (U60-U63); 354/359
+IoMmuDxe                functional  SNP page-state reconstructed (U60-U63); 182/187
+FvbServicesRuntimeDxe   functional  SNP page-state reconstructed (U60-U63); 199/204
 Tcg2ConfigPei           functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
 Tcg2PlatformPei         functional  SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 192 B short
-TpmMmioSevDecryptPei    parked      SEV-only module; SNP page-state code
+TpmMmioSevDecryptPei    functional  SNP page-state reconstructed (U60-U63); 124/131
