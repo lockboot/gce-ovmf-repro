@@ -181,3 +181,18 @@ REMAINING PeiCore gap (64 B short, 308/311), fully characterized -- NOT telemetr
 TOOLING NOTE for next time: funcmatch's fnbyname masked diff mis-renders (it showed push $0x44 where
 the real target has push $0x40, and bogus multi-thousand-insn deletions from range overshoot). Always
 confirm against objdump of out/<snap>/diff/tgt/<Mod>.efi (the real target) at the FD-absolute address.
+
+## (b) RESOLVED (2026-12-23): ProcessLibraryConstructorList +8 is UNRECOVERABLE (unreferenced decls)
+lane1 asked to chase the +8, timeboxed, real declarations only. Result: unrecoverable, do not force.
+Evidence it is unreferenced (so stripped, no binary trace):
+- PeiCore is 308/311 function-exact; the ProcessLibraryConstructorList diff is ONLY the two __LINE__
+  immediates (+8), no extra constructor call, so the constructor graph matches and the 8 lines are
+  in the declaration preamble, not the ctor list.
+- target .data and built .data are both exactly 0x580 bytes, and their content is identical except
+  for rebased absolute pointers (target VMA 0x82xxxx vs our 0x10xxxx). So the REFERENCED GUID/PPI/PCD
+  set is identical between target and built. The +8 are therefore unreferenced GLOBAL_REMOVE_IF_
+  UNREFERENCED declarations that leave no trace -- any 8 GUIDs/PPIs would produce the same +8, so
+  their identity is unknowable from evidence (same class as PvUefiLib +29 and PciHostBridgeDxe).
+Per lane1's "no invented declarations" rule, left as-is. PeiCore final: function-equivalent at
+rev 2, 308/311, 64 B short; residual = (a) DEBUG if/else compiler-fold [parked] + (b) this
+unrecoverable AutoGen +8. No further PeiCore work.
