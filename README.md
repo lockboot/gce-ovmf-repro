@@ -97,6 +97,10 @@ Review:
   firmware-blob and POST-code events are skipped; if not, everything except GPT, PCRs above 6, the CRTM
   version and boot applications on PCR4 is skipped. Skipped events still return success. (This is the
   TPM path; the TDX RTMR path is TdTcg2Dxe.)
+- **PvUefi runtime calls after the OS starts** (G33; reconstructed): on a confidential guest the
+  runtime variable services still go to the host. On TDX the request and response travel in the XMM
+  registers of a TDVMCALL (no shared memory buffer; the host sees the contents, as with any host call);
+  on SEV they cross I/O port 0xAD90 in the clear.
 - **Every loaded module reported to the host** (G42, G43; reconstructed): DxeCore sends each image's
   name and load address to the hypervisor over the PvUefi interface as it loads.
 - **Host-supplied measured-boot events** (U28; upstream): PlatformPei turns fw_cfg
@@ -136,13 +140,13 @@ evidence for every row: `PATCHES.md`.
 
 <!-- progress:begin -->
 ```
-█████████████████████████████▓▓▓▓▓▓▓░░░░
+█████████████████████████████▓▓▓▓▓▓▓▓░░░
 █ byte-identical rebuild       85 / 119  (71%)
-▓ functionally equivalent      23 / 119  (19%)
-░ remaining                    11 / 119  (9%)   of which parked SEV-SNP/SVSM: 10
+▓ functionally equivalent      24 / 119  (20%)
+░ remaining                    10 / 119  (8%)   of which parked SEV-SNP/SVSM: 10
 ```
 
-Remaining, in progress: PvUefiRuntimeDxe.  
+Remaining, in progress: .  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): AmdSevDxe, BootScriptExecutorDxe, FvbServicesRuntimeDxe, IoMmuDxe, SecMain, Tcg2ConfigPei, Tcg2PlatformPei, TpmMmioSevDecryptPei, CpuMpPei EDADEB9D, CpuDxe 1A1E4886.  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->

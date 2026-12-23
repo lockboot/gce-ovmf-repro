@@ -28,10 +28,10 @@ TrEEAcpi                functional  G6 (.asl and own .c functions byte-exact; li
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46 measured-boot gate
 PlatformDxe             functional  G32; own functions exact
+PvUefiRuntimeDxe        functional  G23, G33 runtime transport
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
 CpuDxe@6490F1C5         functional  single-processor copy; G51-G53 logic, no SVSM
 
-PvUefiRuntimeDxe        remaining   G23; runtime PortIO transport body not reconstructed
 
 AmdSevDxe               parked      G41 done; SEV-SNP page-state / SVSM libraries
 SecMain                 parked      G54 done; AmdSvsmLib, SNP page-state, CcExitLib SVSM parts
