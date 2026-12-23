@@ -98,7 +98,7 @@ but not for the trust question. See README "Security findings" for the summary.
 | B12 | build (DSC) | verified | review | Tcg2Pei/Tcg2Dxe without `HashInstanceLibSm3` | target strings, function set | `5c7ef94751` |
 | B13 | build (CryptoPkg/DSC) | observed | critical | `BaseCryptLib` PKCS#7/X.509/Authenticode = upstream sources delegating to `PvUefiLib`; `DxeImageVerificationLib` linked into SecurityStubDxe (Secure Boot libraries on) | target HLIL + function match | - |
 | G20 | gce | reconstructed (WIP) | critical | GSetup: from-source `GooglePkg/Application/GSetup` replacing the F4 binary stand-in; UEFI app enrolling PK/KEK/db/dbx + MokList/MokListX and Boot####/BootOrder from `EFI\Google\GSetup` | reconstructed from target (names ours); GSetup session | `550a08fca5`, `a0bc8d210b` |
-| G21 | gce | reconstructed (semantic) | critical | PvUefiLib: from-source `GooglePkg/Library/PvUefiLib`, guest side of GCE's paravirtual UEFI host-call interface (I/O ports 0xAD80+4*Reg; shared PVUEFI_REQUEST_V1). Transport, confidential-path placement, InitRequest/Call, variable API (Get/Set/Next/Query/RegisterLocked) + SetMode, GetFirmwareInfo (measured "GCE Virtual Firmware v%u" read from host "FirmwareVersion" var), crypto API (Pkcs7GetSigners/X509GetTbsCert/AuthenticodeVerify, CallCodes 6/7/8) + shared-page staging -- Secure Boot signature verification delegated to the hypervisor. PortIOCall present but gated off (`PvUefiUsePortIoCall==0`; TDX tdcall + AVX-512 streaming), not reconstructed. Deps: PrintLib, MemEncryptTdxLib | reconstructed from target (PvUefiPei/PvUefiRuntimeDxe/SecurityStubDxe/Tcg2; names ours); PvUefiLib session | `febda0ac01` (lane2 `50bf060d96`) |
+| G21 | gce | reconstructed (semantic) | critical | PvUefiLib: from-source `GooglePkg/Library/PvUefiLib`, guest side of GCE's paravirtual UEFI host-call interface (I/O ports 0xAD80+4*Reg; shared PVUEFI_REQUEST_V1). Transport, confidential-path placement, InitRequest/Call, variable API (Get/Set/Next/Query/RegisterLocked) + SetMode, GetFirmwareInfo (measured "GCE Virtual Firmware v%u" read from host "FirmwareVersion" var), crypto API (Pkcs7GetSigners/X509GetTbsCert/AuthenticodeVerify, CallCodes 6/7/8) + shared-page staging -- Secure Boot signature verification delegated to the hypervisor. PortIOCall present but gated off (`PvUefiUsePortIoCall==0`; TDX tdcall + AVX-512 streaming), not reconstructed. Deps: PrintLib, MemEncryptTdxLib | reconstructed from target (PvUefiPei/PvUefiRuntimeDxe/SecurityStubDxe/Tcg2; names ours); PvUefiLib session | `febda0ac01` (lane2 `50bf060d96`), rev 2 `0fd1315915` (lane2 `ce7ea59151`: request placement keys off a gone-virtual flag; boot-time/runtime instance split to follow) |
 | G23 | gce | reconstructed (semantic) | critical | PvUefiRuntimeDxe: from-source `GooglePkg/PvUefiRuntimeDxe` replacing the F4 binary stand-in; runtime variable services backed by the host through PvUefiLib (126/150 functions match) | reconstructed from target (names ours); lane2 session | `e9ccb35361` (lane2 `66c278656a`) |
 | G24 | gce | reconstructed (partial) | review | UefiBootManagerLib links PvUefiLib (its MemEncryptSevLib -> CcExitLib -> LocalApicLib -> TimerLib chain supplies the AcpiTimer/PciLib constructors; DxeMemEncryptSevLib, CcExitLib, BaseMemEncryptTdxLib accept UEFI_APPLICATION) and lists PcdCsmBoot/PcdCsmEnable. Open: link order differs only by IoLib/TdxLib, AutoGen.c 28 lines short (likely the separate GCE feature/telemetry library behind PvUefiLib), and the library's GCE code (fallback-shim emulation via `boot.csv`, CSM gating, `etc/uefi-ignore-injected-kernel`). Blocks ConPlatformDxe, DriverHealthManagerDxe, Shell, UiApp, BdsDxe | target link order, constructors, AutoGen line shift, BdsDxe strings and PCD tokens; not upstream | `a6f7c426cb` |
 | G25 | gce | observed | none | PeiCore: Image.c +3 lines before 284 and +25 between 516 and 825 (no code of their own in the image); links BaseAcpiTimerLib and an unidentified GCE library (link order, AutoGen +152) | target ASSERT lines, constructors, link order; not upstream | - |
@@ -108,7 +108,7 @@ but not for the trust question. See README "Security findings" for the summary.
 | G29 | gce | reproduced | critical | DxeIpl: HandOffToDxeCore passes PcdPvUefiRequestBase/Size (B7) next to the GHCB to CreateIdentityMappingPageTables; ToSplitPageTable splits pages overlapping the area and Split2MPageTo4K maps its 4K pages shared (no SEV encryption bit, or PcdTdxSharedBitMask on TDX). Split2MPageTo4K is STATIC in the image (emission order), so the IA32 DxeIpl no longer builds. Names and comments ours | target code, PCD tokens 6/7/9, function order; not upstream | `3c44a7d5e0` |
 | G30 | gce | reproduced (functions) | critical | BaseMemEncryptTdxLib: the TDX guest drives the private/shared transition itself. SetOrClearSharedBit retries MapGPA on the same region up to 3 times on TDVMCALL_STATUS_RETRY (Google's own retry, not upstream 8a41004643) and re-accepts pages with TdAcceptPages instead of the memory-accept protocol; SetMemorySharedOrPrivate is upstream, shifted +15 lines. Exact in TdxDxe and IoMmuDxe | target code + strings; not upstream; lane3 session | `7b62b8d7b6` (lane3 `860069dd18`) |
 | B8 | build (defines) | verified (layout) | review | `-D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE` (Makefile `DEFINES`) | target module set | n/a |
-| G5 | gce | observed | review | `VirtioNetDxe` entry-point override on fw_cfg `etc/networking` / `PcdNetworkSupport` (library has a UEFI_DRIVER depex) | target strings + depex | - |
+| G5 | gce | reproduced | review | VirtioNetDxe: a NULL library (BASE, constructor `SetNetworkingSupportPcds`; library name ours) reads fw_cfg `etc/networking` into PcdNetworkSupport; VirtioNetEntryPoint installs the driver only when it is TRUE, else returns EFI_REQUEST_UNLOAD_IMAGE. Not upstream's UefiDriverEntryPointFwCfgOverrideLib / b9cb18206a | target code + strings; not upstream | `41241e28dc` |
 | G6 | gce | observed | review | `SecurityPkg/Tcg/TrEEAcpi`: Google TPM2 ACPI table driver (OEM ID `GOOGLE`), not in any upstream tag | target module | - |
 | U-z | backport | ruled-out | n/a | `aca75d3c08` CLANGDWARF common-page-size + `ClangBase.lds` COMMONPAGESIZE (all modules go 4K; target keeps 0x40 except runtime) | upstream 2024-12-06 | - |
 | U-w | backport | ruled-out | n/a | `b9cb18206a` virtio-net fw_cfg switch via upstream override lib (target uses Google's own, see G5) | upstream 2024-11-08 | - |
@@ -358,14 +358,14 @@ but not for the trust question. See README "Security findings" for the summary.
   effectively on for libraries; left off for now (it pulls crypto), to settle with B6.
 
 ### G5 - VirtioNetDxe networking switch
-- Evidence: target `VirtioNetDxe` has a DXE_DEPEX `(gEdkiiIoMmuProtocolGuid OR gIoMmuAbsentProtocolGuid)
-  AND <12 arch protocols>`, which edk2 only emits from library depexes such as
-  `UefiDriverEntryPointFwCfgOverrideLib`'s `[Depex.common.UEFI_DRIVER]` plus `QemuFwCfgDxeLib`. Its
-  string `[network] QemuFwCfgParseBool('etc/networking') failed, will return SUCCESS and continue without
-  overriding PcdNetworkSupport.` is in no upstream revision. So Google gives `VirtioNetDxe` its own
-  entry-point override keyed on fw_cfg `etc/networking`. Upstream's later `b9cb18206a` (same idea,
-  `opt/org.tianocore/VirtioNetSupport`) is not it.
-- To do: reconstruct the library from the target's `VirtioNetDxe`, then wire it in the DSC.
+- Reproduced (`41241e28dc`, VirtioNetDxe FFS byte-identical). A NULL library linked into VirtioNetDxe
+  only (BASE, constructor `SetNetworkingSupportPcds`, the image's name; library and file names ours)
+  reads the fw_cfg boolean `etc/networking` and sets PcdNetworkSupport ("[network] ..." logs).
+  VirtioNetEntryPoint installs the driver only when PcdNetworkSupport is TRUE and otherwise returns
+  EFI_REQUEST_UNLOAD_IMAGE. The constructor is BASE-style (no arguments at the call site, a 6-line
+  AutoGen prototype). The image's depex comes from QemuFwCfgDxeLib and UefiDriverEntryPoint (the earlier
+  note crediting UefiDriverEntryPointFwCfgOverrideLib was wrong). Upstream's later `b9cb18206a`
+  (`opt/org.tianocore/VirtioNetSupport`) is a different mechanism.
 
 ### G6 - TrEEAcpi
 - `SecurityPkg/Tcg/TrEEAcpi/TrEEAcpi.inf` (debug path in the image), `VERSION` 1.0, OEM ID `GOOGLE`, a
@@ -684,8 +684,8 @@ follow a baseline with a `CLEAN=0` build; the default `make build` starts clean.
 inside the container and reads `/repro/images/...`, so `images/` must be a real directory in the
 checkout, not a symlink out of the bind mount (matters for worktrees).
 
-Status (2026-12-23): **IDENTICAL; 33 modules from the target's sections** (86 at first; 87 when G20
-replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18; 40 after U16/U17; 36 once XIP PEIMs that match after relocation were no longer overridden: PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei were already reproduced, and only differed in the from-source FV because GenFv places them after modules of other sizes; 35 after G17; 34 after U18/G26; 35 when G23 replaced PvUefiRuntimeDxe's binary INF with source; 34 after G28; 33 after G29). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
+Status (2026-12-23): **IDENTICAL; 32 modules from the target's sections** (86 at first; 87 when G20
+replaced GSetup's binary INF with source; 75 after B7; 74 after U12; 73 after G9; 49 after re-pinning the compiler to 24-init-211; 47 after G10-G12; 43 after U13, G13-G15; 42 after U15/G18; 40 after U16/U17; 36 once XIP PEIMs that match after relocation were no longer overridden: PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei were already reproduced, and only differed in the from-source FV because GenFv places them after modules of other sizes; 35 after G17; 34 after U18/G26; 35 when G23 replaced PvUefiRuntimeDxe's binary INF with source; 34 after G28; 33 after G29; 32 after G5). CpuDxe and CpuMpPei appear twice each; the FVMAIN_COMPACT
 FV_IMAGE file and the XIP-rebased PvUefiPei follow from the rest. The F4 stand-ins (PvUefiPei,
 PvUefiRuntimeDxe, TrEEAcpi, Csm16) are blobs too but are not counted, because they are wired in as
 binary INFs and match by construction; they are the other half of the remaining work.
@@ -717,6 +717,7 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | PciSioSerialDxe | DEBUG_VERBOSE serial-parameter logs (upstream f35d3a5bd3); SerialWrite timeout x10; 3 code-free lines before line 550 | upstream 2025-01 + GCE | none | U18, G26 |
 | PciBusDxe | early enable of every PCI device incl. bus master when the host sets `goog/early-pci`; host-programmed bridge bus numbers kept (PciScanBus, ResetAllPpbBusNumber) | GCE | review | G28 |
 | DxeIpl | PvUefi request area mapped shared in the DXE page tables (TDX shared bit / no SEV C-bit) | GCE | critical | G29 |
+| VirtioNetDxe | host fw_cfg `etc/networking` decides whether the virtio-net driver loads | GCE | review | G5 |
 | QemuVideoDxe | Bochs display modes 24-bit instead of 32-bit; several functions rewritten | GCE | none | G27 |
 
 Open (found, not yet reproduced):
