@@ -30,7 +30,7 @@ CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVS
 CpuDxe@6490F1C5         functional  single-processor copy; G51-G53; real AmdSvsmLib as in the image (G47 rev 3)
 
 
-AmdSevDxe               functional  G70 live-migration variable, SNP page-state (G47 rev 2); own net -2; residue PvUefiLib bytes
+AmdSevDxe               functional  G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
 SecMain                 functional  U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
 CpuMpPei@EDADEB9D       functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50)
 CpuDxe@1A1E4886         functional  multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47)
