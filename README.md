@@ -129,21 +129,25 @@ Review:
 As of 2026-12-23, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`). Details and
 evidence for every row: `PATCHES.md`.
 
+<!-- progress:begin -->
 ```
-Modules rebuilt from source   █████████████████████░░░░░░░░░  85 / 119  (71%)
+█████████████████████████████▓▓▓▓▓▓▓░░░░
+█ byte-identical rebuild       85 / 119  (71%)
+▓ functionally equivalent      21 / 119  (18%)
+░ remaining                    13 / 119  (11%)   of which parked SEV-SNP/SVSM: 10
 ```
 
-The whole image already reproduces exactly: `make baseline` builds from source, takes Google's
-copy of the 34 modules below, and gets the target's sha256. Each module rebuilt from source
-shortens that list.
+Remaining, in progress: PlatformDxe, PvUefiRuntimeDxe, Tcg2Dxe.  
+Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): AmdSevDxe, BootScriptExecutorDxe, FvbServicesRuntimeDxe, IoMmuDxe, SecMain, Tcg2ConfigPei, Tcg2PlatformPei, TpmMmioSevDecryptPei, CpuMpPei EDADEB9D, CpuDxe 1A1E4886.  
+Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
+<!-- progress:end -->
 
-The 34 modules not yet rebuilt from source:
+**Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
+**Functionally equivalent**: built from our source with every Google change in it reconstructed, not yet
+byte-matched. **Remaining**: some behaviour still has no source.
 
-| Group | Modules | Status |
-|---|---|---|
-| Use PvUefiLib (Google's host-call library) | 14: PvUefiPei, PvUefiRuntimeDxe, AmdSevDxe, BdsDxe, DxeCore, PlatformDxe, PlatformPei, SecurityStubDxe, Tcg2Dxe, Tcg2Pei, UiApp, and through UefiBootManagerLib ConPlatformDxe, DriverHealthManagerDxe, Shell | PvUefiLib being reconstructed; the last three already match apart from the library list (G24) |
-| Google-only modules | 2: GSetup, TrEEAcpi | both from source (G20; G6, functionally) |
-| Upstream modules with GCE changes or a different library set | 18 | each over 90% of functions exact (CpuDxe, CpuMpPei not yet measured); TdxDxe (G16) and the ACPI loader (G19) carry large GCE additions |
+The whole image already reproduces exactly: `make baseline` builds from source, takes Google's copy of
+every module that is not yet byte-identical, and gets the target's sha256.
 
 | Area | Status |
 |---|---|

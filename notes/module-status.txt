@@ -1,0 +1,45 @@
+# Per-module reproduction status for modules that are NOT byte-identical (tools/progress.py reads this).
+# Byte-identical / identical-once-relocated modules come from `make compare` and are not listed here.
+#
+# Format: <module or module@FFS-GUID>  <functional|remaining|parked>  <reason>
+#   functional  built from our source with every Google change in it reconstructed (semantic); not yet byte-identical
+#   remaining   some Google behaviour in it has no source yet
+#   parked      the missing source is the upstream SEV-SNP/SVSM series, carried as Google's bytes (TDX focus)
+# Maintained by the integrator.
+
+BdsDxe                  functional  G24/G38/G39 boot manager, fallback-shim emulation, CSM gating
+ConPlatformDxe          functional  own code exact; library order and AutoGen lines only (lane5)
+DriverHealthManagerDxe  functional  own code exact; library order and AutoGen lines only (lane5)
+Shell                   functional  own code exact; library order and AutoGen lines only (lane5)
+DxeCore                 functional  G43 module-load reporting
+GSetup                  functional  G20
+LegacyBiosDxe           functional  G37
+PciHostBridgeDxe        functional  G36
+PeiCore                 functional  no Google code visible in its own functions; library set open (G25, lane5)
+PlatformPei             functional  G40, U28, U32, G52
+PvUefiPei               functional  G22
+QemuFwCfgAcpiPlatform   functional  G19 (Compare Only approximated)
+QemuVideoDxe            functional  G27
+SecurityStubDxe         functional  B13 delegating crypto
+Tcg2Pei                 functional  G44
+TdTcg2Dxe               functional  U23, G31; library set open
+TdxDxe                  functional  G16
+TrEEAcpi                functional  G6 (.asl byte-exact; .c being checked against the binary)
+UiApp                   functional  no Google change of its own
+CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
+CpuDxe@6490F1C5         functional  single-processor copy; G51-G53 logic, no SVSM
+
+PlatformDxe             remaining   in progress (lane3)
+Tcg2Dxe                 remaining   measured-boot policy gate (G45, lane2)
+PvUefiRuntimeDxe        remaining   G23; runtime PortIO transport body not reconstructed
+
+AmdSevDxe               parked      G41 done; SEV-SNP page-state / SVSM libraries
+SecMain                 parked      G54 done; AmdSvsmLib, SNP page-state, CcExitLib SVSM parts
+CpuMpPei@EDADEB9D       parked      multi-processor copy; AmdSvsmLib VMSA/RMPADJUST
+CpuDxe@1A1E4886         parked      multi-processor copy; AmdSvsmLib VMSA/RMPADJUST
+BootScriptExecutorDxe   parked      CcExitLib SVSM parts (U29 done)
+IoMmuDxe                parked      SEV-SNP page-state code (G30 functions exact)
+FvbServicesRuntimeDxe   parked      SEV-SNP page-state code
+Tcg2ConfigPei           parked      own code unchanged; AmdSvsmLib plus library set
+Tcg2PlatformPei         parked      own code unchanged; AmdSvsmLib plus library set
+TpmMmioSevDecryptPei    parked      SEV-only module; SNP page-state code

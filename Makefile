@@ -60,7 +60,7 @@ RUN = docker run --rm -u $(shell id -u):$(shell id -g) \
 	-e WORKSPACE=$(WS) -e CLANG_BIN=$(CLANG_BIN) -e HOME=/tmp $(NASM_ENV) \
 	-e SOURCE_DATE_EPOCH=1736499600 $(IMAGE)
 
-.PHONY: image image-ci basetools blobs genfv build baseline compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
+.PHONY: image image-ci basetools blobs genfv build baseline progress compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
 
 image:
 	docker build -t $(IMAGE) .
@@ -94,6 +94,11 @@ build: basetools blobs
 	$(if $(filter 1,$(CLEAN)),rm -rf $(OUT) &&) mkdir -p $(OUT) && cp -a edk2/Build/OvmfX64/DEBUG_CLANGDWARF/X64/*.efi $(OUT)/ \
 		&& { cp edk2/Build/OvmfX64/DEBUG_CLANGDWARF/FV/OVMF.fd $(OUT)/ 2>/dev/null || true; } \
 		&& find edk2/Build/OvmfX64/DEBUG_CLANGDWARF/X64 -path '*/DEBUG/*.map' -exec cp {} $(OUT)/ \;
+
+# README progress block: byte-identical / functionally equivalent / remaining (notes/module-status.txt)
+progress:
+	python3 -I tools/compare.py $(TARGET_FD) $(OUT) > $(OUT)/compare.txt
+	python3 -I tools/progress.py $(OUT)/compare.txt --write README.md
 
 compare:
 	python3 -I tools/compare.py $(TARGET_FD) $(OUT)
