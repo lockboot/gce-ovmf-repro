@@ -58,6 +58,9 @@ Critical:
   crosses it.
 - **GSetup** (G20; reconstructed, not yet byte-identical): enrolls PK, KEK, db, dbx, MokList and
   MokListX from files under `EFI\Google\GSetup` on a disk, and sets up boot entries, when PK is not set.
+- **Boot separator measured into a different RTMR** (G31; reproduced): TdTcg2Dxe extends the
+  ready-to-boot separator with index 2 instead of upstream's 1, so attestation verifiers built for
+  upstream OVMF's RTMR layout will not match GCE's event log without adjusting.
 - **Host decides which TD memory SEC accepts** (G54; reconstructed): SEC accepts only unaccepted memory
   ranges the host flags (resource attribute bit 28) in the TD HOB, up to 2 TiB.
 - **TdxDxe adds TDX features not in upstream** (G16; source reconstructed, functionally equivalent): at boot the
