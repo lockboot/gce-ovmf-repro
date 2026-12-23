@@ -7,7 +7,7 @@
 #   parked      the missing source is the upstream SEV-SNP/SVSM series, carried as Google's bytes (TDX focus)
 # Maintained by the integrator.
 
-BdsDxe                  functional  G24/G38/G39 boot manager, fallback-shim emulation, CSM gating
+BdsDxe                  remaining   fallback-emulation query: image reads a GUIDed HOB (cached pointer), ours checks PvUefi feature BIT18 (G38; lane2); G24 rev 4 merged, 646 exact
 ConPlatformDxe          functional  every function exact; one TdxLib/IoLib .text layout inversion left
 DriverHealthManagerDxe  functional  every function exact; one TdxLib/IoLib .text layout inversion left
 Shell                   functional  every function exact; one TdxLib/IoLib .text layout inversion left
