@@ -8,9 +8,9 @@
 # Maintained by the integrator.
 
 BdsDxe                  functional  G24/G38/G39 boot manager, fallback-shim emulation, CSM gating
-ConPlatformDxe          functional  own code exact; library order and AutoGen lines only (lane5)
-DriverHealthManagerDxe  functional  own code exact; library order and AutoGen lines only (lane5)
-Shell                   functional  own code exact; library order and AutoGen lines only (lane5)
+ConPlatformDxe          functional  every function exact; one TdxLib/IoLib .text layout inversion left
+DriverHealthManagerDxe  functional  every function exact; one TdxLib/IoLib .text layout inversion left
+Shell                   functional  every function exact; one TdxLib/IoLib .text layout inversion left
 DxeCore                 functional  G43 module-load reporting
 GSetup                  functional  G20
 LegacyBiosDxe           functional  G37
