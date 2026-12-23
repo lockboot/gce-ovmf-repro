@@ -12,8 +12,14 @@ Two sources of __LINE__ in a CLANGDWARF build:
     target XIP PEIMs sit at FV offsets, a different coordinate from the .map). Each group is labelled
     <file>:<function>. A drift on a function that is byte-exact in an IDENTICAL/REBASED module is
     tagged REFUTED (same source there, so not real drift; needs out/<snap>/compare.txt).
-  * DEBUG("...%a Ln%d...", __func__, __LINE__, ...): lea Fmt->rdx; lea __func__->r8; movl $0x100,%ecx;
-    movl $N,%r9d; call DebugPrint. __func__ names the function; N is __LINE__. Grouped by __func__.
+  * DEBUG("...", ...vararg...): lea Fmt->rdx; DebugPrint(ErrorLevel, Fmt, ...) is EFIAPI (ms_abi), so
+    the 1st vararg lands in r8 and the 2nd in r9. __LINE__ and __func__ appear as a pair in those two
+    registers in EITHER order, and the immediate for __LINE__ is emitted in that vararg's register
+    (r8d or r9d), NOT edx:
+      - "...%a Ln%d...", __func__, __LINE__  -> __func__ string in r8, line imm in r9d
+      - "BmBoot.c:%4d - %a()...", __LINE__, __func__ -> line imm in r8d, __func__ string in r9
+    Either order is handled; grouped by __func__. (ecx holds ErrorLevel, a fixed arg -- never __LINE__;
+    small level constants like DEBUG_WARN=2 sit in the line range, so ecx is deliberately NOT scanned.)
 
 For each group the target and built lines are aligned in order; the first line that differs is printed
 with its offset (target - built), which is how many source lines Google inserted/removed above it.
@@ -47,14 +53,14 @@ def ripc(ins):
     return int(m[1], 16) if m else None
 
 
-def imm_edx(ins):
-    m = re.match(r"movl?\s+\$0x([0-9a-f]+),\s*%edx$", ins.split("#")[0].strip())
+def imm_reg(ins, reg):
+    m = re.match(r"movl?\s+\$0x([0-9a-f]+),\s*%" + reg + r"$", ins.split("#")[0].strip())
     return int(m[1], 16) if m else None
 
 
-def imm_r9d(ins):
-    m = re.match(r"movl?\s+\$0x([0-9a-f]+),\s*%r9d$", ins.split("#")[0].strip())
-    return int(m[1], 16) if m else None
+# A format string with a numeric conversion (%[flags/width/.prec]d/u/x/X/ld/...), i.e. a plausible
+# __LINE__ sink, so we only treat a DebugPrint vararg as a line when the format actually prints one.
+_NUMCONV = re.compile(r"%[-+ 0#]*[0-9*]*(?:\.[0-9*]+)?l*[diuxX]")
 
 
 def extract(insns, reader):
@@ -64,11 +70,11 @@ def extract(insns, reader):
     window holds (a .c FileName in rcx + a line in edx => DebugAssert; a Ln%d format in rdx + __func__
     in r8 + a line in r9d => DEBUG). Anchoring on the call avoids counting stray immediates."""
     asserts, debugs = {}, {}
-    win = []  # recent (reg, kind, value): kind in {'str','edx','r9d','rdx_fmt'}
+    win = []  # recent (reg, kind, value): kind in {'str','edx','imm'}
     for a, mn, ins in insns:
         bare = ins.split("#")[0].strip()
         rt = ripc(ins)
-        m = re.match(r"leaq?\s+[^,]+,\s*%(rcx|rdx|r8)$", bare)
+        m = re.match(r"leaq?\s+[^,]+,\s*%(rcx|rdx|r8|r9)$", bare)  # r9 too: __func__ can be 2nd vararg
         if m and rt is not None:
             s = reader(rt)
             if s:
@@ -76,31 +82,37 @@ def extract(insns, reader):
         pp = re.match(r"pushq?\s+\$0x([0-9a-f]+)$", bare)        # pushq $N ; popq %rdx  (line in rdx)
         if pp:
             win.append(("rdx", "edx", int(pp[1], 16)))
-        le = imm_edx(ins)
+        le = imm_reg(ins, "edx")
         if le is not None:
             win.append(("rdx", "edx", le))
-        lr = imm_r9d(ins)
-        if lr is not None:
-            win.append(("r9", "r9d", lr))
-        win = win[-10:]
+        for vreg in ("r8d", "r9d"):                              # DEBUG vararg line immediates
+            iv = imm_reg(ins, vreg)
+            if iv is not None:
+                win.append((vreg[:-1], "imm", iv))               # key by full reg: r8 / r9
+        win = win[-12:]
         if mn.startswith("call"):
-            regs = {}
-            line_edx = line_r9d = fmt_ln = None
+            strs, imms, line_edx = {}, {}, None
             for reg, kind, val in win:
                 if kind == "str":
-                    regs[reg] = val
+                    strs[reg] = val
                 elif kind == "edx":
                     line_edx = val
-                elif kind == "r9d":
-                    line_r9d = val
-            fmt = regs.get("rdx", "")
-            fn = regs.get("rcx", "")
-            if line_edx is not None and 0 < line_edx < 0x20000 and fn.endswith(".c"):
+                elif kind == "imm":
+                    imms[reg] = val
+            fn = strs.get("rcx", "")
+            fmt = strs.get("rdx", "")
+            inrange = lambda v: v is not None and 0 < v < 0x20000
+            if inrange(line_edx) and fn.endswith(".c"):
                 asserts.setdefault(fn.replace("\\", "/"), []).append((line_edx, a))
-            elif line_r9d is not None and 0 < line_r9d < 0x20000 and "Ln%d" in fmt:
-                func = regs.get("r8", "")
-                if IDENT.match(func):
-                    debugs.setdefault(func, []).append((line_r9d, a))
+            elif _NUMCONV.search(fmt):
+                # DebugPrint vararg: __func__ string and __LINE__ imm paired in r8/r9, either order.
+                func = line = None
+                if IDENT.match(strs.get("r8", "")) and inrange(imms.get("r9")):
+                    func, line = strs["r8"], imms["r9"]
+                elif IDENT.match(strs.get("r9", "")) and inrange(imms.get("r8")):
+                    func, line = strs["r9"], imms["r8"]
+                if func is not None:
+                    debugs.setdefault(func, []).append((line, a))
             win = []
         elif mn.startswith(("ret", "jmp")):
             win = []
