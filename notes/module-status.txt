@@ -22,7 +22,7 @@ QemuFwCfgAcpiPlatform   functional  G19 revs 3-4 (allowlist clamp, window PCDs, 
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31, G62 (SHA-512 linked, rejected at run time); extra TimerLib constructor is a library-set difference, no code (lane4)
-TdxDxe                  remaining   G16; image zeroes TD buffers with SetMem64/SetMem32 before TDCALLs, ours does not (lane4)
+TdxDxe                  functional  G16 revs 1-2 (SetMem64/SetMem32 buffer zeroing as in the image); 144/148, 64 B short; residue regalloc + TdxDxe.c __LINE__ offset (~50)
 TrEEAcpi                functional  G6, G60 (dual measurement); residue +12 insns block placement/regalloc in TpmMeasureAndLogData (parked)
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes
