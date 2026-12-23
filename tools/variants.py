@@ -321,8 +321,21 @@ def capture(mod, func, snap, target_range=None):
     vma, size, obj = map_entry(mapfile, func)
     if not obj.startswith(WS + "/"):
         raise SystemExit(f"object {obj} is not under the workspace")
-    outdir = os.path.dirname(obj)
-    mbuild = os.path.dirname(outdir)
+    # map_entry yields <OUTPUT>/<basename> from the flat archive member name, but a source in a
+    # subdirectory (e.g. X64/Foo.c) is compiled to <OUTPUT>/X64/Foo.obj and the GNUmakefile rule
+    # uses that real path. Resolve it (and the module build dir = parent of OUTPUT) by locating the
+    # object on the built tree, so `make -B <obj>` names an actual target.
+    if "/OUTPUT/" not in obj:
+        raise SystemExit(f"object path has no /OUTPUT/ component: {obj}")
+    out_ws = obj[:obj.rindex("/OUTPUT/")] + "/OUTPUT"
+    ws_to_host = lambda p: os.path.join(ROOT, "edk2", os.path.relpath(p, WS))  # noqa: E731
+    matches = sorted(glob.glob(os.path.join(ws_to_host(out_ws), "**", os.path.basename(obj)),
+                               recursive=True))
+    if len(matches) != 1:
+        raise SystemExit(f"could not resolve object {os.path.basename(obj)} under {out_ws}: "
+                         f"{len(matches)} match(es)")
+    obj = os.path.join(WS, os.path.relpath(matches[0], os.path.join(ROOT, "edk2")))
+    mbuild = os.path.dirname(out_ws)
     script = f"cd {shlex.quote(mbuild)} && make -n -B -f GNUmakefile {shlex.quote(obj)}\n"
     r = docker(script, snap)
     cc = [ln for ln in r.stdout.splitlines() if "-c" in ln.split() and "-o" in ln.split()]
