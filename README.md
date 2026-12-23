@@ -149,11 +149,11 @@ evidence for every row: `PATCHES.md`.
 ```
 █████████████████████████████▓▓▓▓▓▓▓▓▓▓░
 █ byte-identical rebuild       86 / 119  (72%)
-▓ functionally equivalent      29 / 119  (24%)
-░ remaining                     4 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      30 / 119  (25%)
+░ remaining                     3 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: BootScriptExecutorDxe, QemuFwCfgAcpiPlatform, Tcg2Dxe, CpuDxe 6490F1C5.  
+Remaining, in progress: BootScriptExecutorDxe, Tcg2Dxe, CpuDxe 6490F1C5.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
