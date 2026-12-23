@@ -73,10 +73,14 @@ Review:
 - **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
   `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
   plus `etc/networking`, which decides whether the virtio-net driver loads (G5; reproduced).
-- **ACPI PCI resource windows may sit outside the measurement** (G19; reported, being verified): the
-  ACPI loader patches PCI _CRS windows from the separate fw_cfg file `etc/pci-crs-whitelist` into the
-  tables after measuring only the `etc/table-loader` command blob, so the host could change the windows
-  the OS trusts without changing the measurement. Lane3 is checking whether anything else covers them.
+- **Host-controlled ACPI PCI resource windows sit outside the attestation** (G19; confirmed in the ACPI
+  loader, end-to-end pending a TdTcg2Dxe check): the loader measures the ACPI blobs into RTMR0
+  (EV_PLATFORM_CONFIG_FLAGS, "ACPI DATA") when they are downloaded, before the GCE commands
+  AddPciHoles / AddPciRootStage1/2 patch host-supplied PCI MMIO windows and the allowlist from fw_cfg
+  `etc/pci-crs-whitelist` (up to 11 root-bridge _CRS windows) into them, and the allowlist file is never
+  measured. A malicious hypervisor can change the guest's PCI _CRS resources without changing the TDX
+  measurement. Lane3 reports the same gap was fixed in Google's Project Oak stage0 (project-oak/oak#5203;
+  not verified here).
 - **Host-supplied measured-boot events** (U28; upstream): PlatformPei turns fw_cfg
   `opt/org.tianocode/sp800155evt/%d` files into SP800-155 platform-ID events for the TPM event log.
 - **Host confines PCI MMIO allocation** (G36; reconstructed): PciHostBridgeDxe allocates 32-bit PCI
