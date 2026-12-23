@@ -4,6 +4,9 @@
 usage: compare.py <target.fd> <builddir> [Module...]
 
 <builddir> holds <BaseName>.efi files (edk2 Build/.../X64/*.efi). Modules are matched by UI name.
+A UI name that appears in more than one FFS file of the target (CpuMpPei, CpuDxe: an MP and a
+single-processor copy with different FILE_GUIDs) is compared per copy, against the build's
+<BaseName>_<FILE_GUID>.efi, and reported as <BaseName>@<first 8 hex digits of the GUID>.
 Per module prints: IDENTICAL; REBASED (an XIP PEIM equal to the target once relocated to the
 target's ImageBase, so it follows from the FV layout); or the size of each and the number/first offset of differing bytes,
 plus which PE section the first difference falls in.
@@ -98,18 +101,57 @@ def image_base(pe):
     return struct.unpack_from("<Q", pe, e + 48)[0]
 
 
+def guid_str(g):
+    a, b, c = struct.unpack_from("<IHH", g)
+    return f"{a:08X}-{b:04X}-{c:04X}-{g[8:10].hex().upper()}-{g[10:16].hex().upper()}"
+
+
+def mods_with_guid(fd):
+    """(file GUID string, UI name, PE) for every FFS file with a UI name and a PE/TE section."""
+    b = extract.load(fd)
+    for o, s, _t in extract.files(b):
+        d = b[o:o + s]
+        n = pe = None
+        for k, c in extract.secs(d):
+            if k == 0x15:
+                n = c.decode("utf-16-le").rstrip("\0")
+            if k in (0x10, 0x12):
+                pe = c
+        if n and pe:
+            yield guid_str(d[:16]), n, pe
+
+
+def built_path(bdir, name, guid):
+    """The build's per-FILE_GUID output for a duplicated module (case-insensitive GUID), or None."""
+    want = f"{name}_{guid}.efi".lower()
+    for f in os.listdir(bdir):
+        if f.lower() == want:
+            return os.path.join(bdir, f)
+    return None
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     fd, bdir, want = sys.argv[1], sys.argv[2], set(sys.argv[3:])
-    target = {}
-    for n, pe in extract.mods(fd):
-        target.setdefault(n, pe)
+    copies = {}
+    for g, n, pe in mods_with_guid(fd):
+        copies.setdefault(n, []).append((g, pe))
+    target, paths = {}, {}
+    for n, cs in copies.items():
+        if len(cs) == 1:
+            target[n] = cs[0][1]
+            paths[n] = os.path.join(bdir, n + ".efi")
+        else:
+            for g, pe in cs:
+                key = f"{n}@{g[:8]}"
+                target[key] = pe
+                paths[key] = built_path(bdir, n, g) or os.path.join(bdir, f"{n}_{g}.efi")
     counts = {}
     for n in sorted(target):
-        if want and n not in want:
+        if want and n not in want and n.split("@")[0] not in want:
             continue
-        p = os.path.join(bdir, n + ".efi")
+        p = paths[n]
         if not os.path.exists(p):
             if want:
                 print(f"{n:40} NOT BUILT")

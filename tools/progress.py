@@ -47,7 +47,7 @@ def main():
             ident.add(p[0])
         elif len(p) >= 2 and p[1] in ("DIFF", "NOT"):
             other.add(p[0])
-    names = sorted(ident | other) + [f"{m}@{g}" for m, gs in DUPS.items() for g in gs]
+    names = sorted(ident | other) + [d for d in (f"{m}@{g}" for m, gs in DUPS.items() for g in gs) if d not in ident | other]
     listed = {"remaining": [], "parked": []}
     counts = {"identical": 0, "functional": 0, "remaining": 0, "parked": 0}
     problems = []

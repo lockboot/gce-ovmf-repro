@@ -27,7 +27,6 @@ Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the ima
 PlatformDxe             functional  G32; own functions exact
 PvUefiRuntimeDxe        remaining   G23; thunk, Initialize order, runtime protocol (5 methods) done; missing: the per-module FixedAtBuild values (shared-mem base 0 so the GCD mapping is skipped, and the BOOLEAN gating Commit) (lane5, next); then bytes: .bss order, Query/Export/RegisterEntry bodies, layout
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
-CpuDxe@6490F1C5         functional  single-processor copy; G51-G53; real AmdSvsmLib as in the image (G47 rev 3)
 
 
 AmdSevDxe               functional  G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
