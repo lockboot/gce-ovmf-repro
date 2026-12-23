@@ -91,7 +91,8 @@ Review:
   measured. The allowlist entries are clamped to the PCI root-bridge windows the firmware configured
   (G19 rev 3), so they cannot widen beyond those, but those windows are themselves derived from host
   platform data (memory map, fw_cfg) outside MRTD. A malicious hypervisor can change the guest's PCI
-  _CRS resources without changing the TDX measurement: TdTcg2Dxe does not re-measure the installed ACPI tables, and runtime-generated tables are
+  _CRS resources without changing the TDX measurement (GCE also logs these blobs to the vTPM, G60, but
+  that leg is subject to the host-controlled G46 gate): TdTcg2Dxe does not re-measure the installed ACPI tables, and runtime-generated tables are
   not in MRTD. Lane3 reports the same gap was fixed in Google's Project Oak stage0 (project-oak/oak#5203;
   not verified here).
 - **The host decides which TPM measurements happen** (G46, revs 1-3; reconstructed, policy exact):
