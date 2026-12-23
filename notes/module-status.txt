@@ -17,7 +17,7 @@ LegacyBiosDxe           functional  G37 revs 1-3; 255/256 effective; LegacyBiosI
 PeiCore                 functional  G25 revs 1-3 (duplicated PEIM load DEBUG, AutoGen placeholders); size exact, one register-move difference in the second DEBUG (image loads *EntryPoint via rdi); remaining diff is library order (parked class)
 PlatformPei             functional  G40 revs 1-2, G48 revs 1-2 (MMCFG adjust, aperture end 0xFEBFF000); own net -1; residue PvUefiLib bytes
 PvUefiPei               remaining   G22; PvUefiLib variable functions (GetVariable, QueryVariableInfo, SetMode, SetVariable) lack the image's error paths/validation and guarded PERF (lane5)
-QemuFwCfgAcpiPlatform   remaining   G19 revs 3-4 (allowlist clamp, window PCDs, install error path as in the image); InstallQemuFwCfgTables reads the loader blob size-first, the image with a growing buffer (ReallocatePool); rewrite pending (lane1 subagent)
+QemuFwCfgAcpiPlatform   functional  G19 revs 3-7 (rev 7: out-of-line GetPciInfo with growing buffer, upstream rollback, Stage1/2 and DumpBytes as in the image); 48064 vs 48000; residue register allocation/block placement (gapaudit net -16, closure 0); Size < 0x21 check meaning undecoded
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31, G90 (TimerLib), G62 withdrawn; all code present (gapaudit net 0); remaining diff is library order (emergent, parked) and +64 B
