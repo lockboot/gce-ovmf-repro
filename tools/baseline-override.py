@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ffscompare  # noqa: E402
+from compare import image_base, rebase  # noqa: E402
 
 PE32, PEI_DEPEX, DXE_DEPEX, RAW, UI = 0x10, 0x1B, 0x13, 0x19, 0x15
 PCD_DB = {"PcdPeim": "PEIPcdDataBase.raw", "PcdDxe": "DXEPcdDataBase.raw"}
@@ -69,7 +70,15 @@ def main():
             # final say.
             notes.append(f"{name}: no build output dir (binary module?): {out}")
             continue
-        open(os.path.join(out, name + ".efi"), "wb").write(pe)
+        built_pe = os.path.join(out, name + ".efi")
+        bsecs = list(sections(built[key])) if key in built else []
+        if (os.path.exists(built_pe) and [s for s in secs if s[0] != PE32] == [s for s in bsecs if s[0] != PE32]
+                and rebase(open(built_pe, "rb").read(), image_base(pe)) == pe):
+            # XIP PEIM equal to the target once relocated: it differs in the from-source FV only because
+            # GenFv places it after modules of other sizes. Left as built; GenFv rebases it in place.
+            notes.append(f"{name}: reproduced (differs only by XIP rebase); not overridden")
+            continue
+        open(built_pe, "wb").write(pe)
         wrote = ["efi"]
         dep = next((b for t, b in secs if t in (PEI_DEPEX, DXE_DEPEX)), None)
         if dep is not None:
