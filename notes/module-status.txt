@@ -24,7 +24,7 @@ SecurityStubDxe         functional  B13 delegating crypto
 Tcg2Pei                 functional  G44
 TdTcg2Dxe               functional  U23, G31; library set open
 TdxDxe                  functional  G16
-TrEEAcpi                functional  G6 (.asl byte-exact; .c being checked against the binary)
+TrEEAcpi                functional  G6 (.asl and own .c functions byte-exact; library set open)
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46 measured-boot gate
 PlatformDxe             functional  G32; own functions exact
