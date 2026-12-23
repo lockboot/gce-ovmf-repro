@@ -81,6 +81,8 @@ Review:
 - **Missing upstream security fixes** (U-v): the image has the January 2024 PixieFail fixes
   (CVE-2023-45234/45235) but not the May 2024 ones, CVE-2023-45236 (predictable TCP initial sequence
   numbers) and CVE-2023-45237 (weak network PRNG); the network stack is little used at boot.
+  Also absent: the 2024 GHCI fix `a1a6da80aa` (the CPUID TDVMCALL still exposes RBP to the VMM on a TD,
+  U-v2) and `fecf55a66a` (SEV-ES/SNP #VC still lets the host emulate the local APIC page, U52-v).
 - **Host-controlled switches** read from fw_cfg into PCDs (B7; G11 verified):
   `etc/csm-boot`, `etc/disable-csm` (legacy BIOS boot in a confidential-VM image) and `goog/early-pci`;
   plus `etc/networking`, which decides whether the virtio-net driver loads (G5; reproduced).
