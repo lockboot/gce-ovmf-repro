@@ -20,6 +20,7 @@ set -uo pipefail
 R=$(cd "$(dirname "$0")/.." && pwd)
 cd "$R"
 E="git -C edk2"
+TARGET_FD=${TARGET_FD:-images/gce-ovmf-tdx-624ac419.fd}
 CHECK_ONLY=0
 [ "${1:-}" = "-n" ] && { CHECK_ONLY=1; shift; }
 [ $# -ge 1 ] || { sed -n '2,20p' "$0"; exit 2; }
@@ -94,4 +95,18 @@ gained=$(join <(awk 'NF>=2{print $1,$2}' work/compare-main.txt | sort) \
 [ -n "$gained" ] && { echo "GAINED:"; echo "$gained" | sed 's/^/  /'; }
 cp work/compare-new.txt work/compare-main.txt
 echo "MERGED (no loss): $new"
+# Second gate: the non-exact function count must not rise (catches __LINE__ shifts in shared files that
+# cost exact functions without changing any module's IDENTICAL status).
+if [ -f notes/metrics.csv ]; then
+  OUTDIR=out/$(awk -F"?= *" "/^SNAP /{print \$2; exit}" Makefile | tr -d " ")
+  before=$(tail -1 notes/metrics.csv | awk -F, '{print $6}')
+  after=$(python3 -I tools/metrics.py "$TARGET_FD" "$OUTDIR" work/compare-main.txt 2>/dev/null | awk '/^TOTAL/{for(i=1;i<=NF;i++) if($i=="of"){print $(i-1); exit}}')
+  if [ -n "$before" ] && [ -n "$after" ]; then
+    if [ "$after" -gt "$before" ]; then
+      echo "WARNING: non-exact functions ROSE $before -> $after (see make metrics / notes/metrics.md before committing the bookkeeping)"
+    else
+      echo "non-exact functions: $before -> $after"
+    fi
+  fi
+fi
 echo "Next: PATCHES.md / notes/module-status.txt, make progress, commit main."
