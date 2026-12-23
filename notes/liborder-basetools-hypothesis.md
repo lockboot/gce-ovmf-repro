@@ -102,3 +102,82 @@ The G24-family inversion most likely rides on a shared-library property (TdxLib:
 TdxLib carry a library CONSTRUCTOR? ours does not, and forcing one is the ONLY lever that moved
 TdxLib in simulation, though it overshot). That is lane2's shared-lib territory + a full
 work/compare-main.txt no-loss check. Hand the shared-lib decision to lane1/lane2 before any build.
+
+## Findings 7-9 (empirical build test + the real blocker)
+
+7. The TdxLib/BaseIoLibIntrinsicSev inversion is REAL and byte-confirmed (not a funcorder artifact).
+   Shell: our GetTdInfo (TdxLib/TdInfo.obj) is at 0x240 (first in .text); in the target it is at
+   0x1006, with BaseIoLibIntrinsicSev occupying 0x240-0x1006. So target links IoLib BEFORE TdxLib;
+   we link TdxLib first. Everything else matches (146503/146560 insns). ConPlatformDxe built +64
+   bytes/90% ndiff, DriverHealthManagerDxe equal/88%, Shell equal/0.7% (size scales ndiff%).
+
+8. Empirical reorder (moved UefiBootManagerLib.inf GCE adds IoLib,PvUefiLib to the TOP of
+   [LibraryClasses], rebuilt): ZERO effect. make compare unchanged 81/29/5, no regression, no flip.
+   Reverted.
+
+9. WHY it did nothing -- the real blocker. The link is lld with DLINK_FLAGS = ...--gc-sections
+   ...--whole-archive. .text is laid out by lld's GC/reference-traversal order, NOT by
+   STATIC_LIBRARY_FILES (library-list) order. Proof: Shell's generated GNUmakefile already lists
+   BaseIoLibIntrinsicSev (line 195) BEFORE TdxLib (line 209), yet the binary puts TdxLib first.
+   Since [LibraryClasses] order only changes STATIC_LIBRARY_FILES order, and that does not drive
+   layout, INF [LibraryClasses] reordering cannot fix the G24-family inversion.
+
+Tooling win: `build genmake` (AutoGen only, ~2s, no compile) in the container reliably yields the
+resolved STATIC_LIBRARY_FILES order -- a fast reliable alternative to the unusable liborder.py and
+the noisy funcorder --libs. Use it to read resolved order; use the .map for true binary layout.
+
+## OPEN QUESTION for lane1/lane4
+
+If [LibraryClasses] order does not drive lld's --whole-archive/--gc-sections layout, how did the
+TrEEAcpi reorder (G6 rev 4) flip its binary to IDENTICAL? Either TrEEAcpi is structurally different,
+or there is a layout mechanism I am missing. That answer decides whether these 4 are fixable at the
+INF level at all. Recommend pausing G24-family reorder attempts until it is understood.
+
+## Findings 10-11 (ROOT CAUSE -- it's PvUefiLib, not module-INF order)
+
+10. The real first-placed library differs: the TARGET (and byte-identical modules like Smbios) place
+    FilterLibNull (RegisterFilterLibNull, movb $1/ret stubs) FIRST in .text; our affected modules
+    place TdxLib first. (funcorder's "IoLib before TdxLib" was noise; verified by reading the target
+    Shell .text at 0x240 = FilterLibNull stubs, and byte-identical Smbios .lst = FilterLibNull pos 1,
+    TdxLib pos 6.) Our ConPlatformDxe/Shell .lst = TdxLib pos 1, FilterLibNull pos 2.
+
+11. ROOT CAUSE (liborder drop-test on ConPlatformDxe, which reproduces the .lst exactly):
+      baseline                              -> TdxLib 1, FilterLibNull 2   (wrong)
+      --drop UefiBootManagerLib:PvUefiLib   -> FilterLibNull 1, TdxLib 5   (CORRECT)
+      --drop PvUefiLib:MemEncryptSevLib     -> FilterLibNull 1, TdxLib 5   (CORRECT)
+      --drop UefiBootManagerLib:IoLib       -> still wrong
+    So: the GCE PvUefiLib (pulled by UefiBootManagerLib) depends on MemEncryptSevLib, which drags in
+    the SEV/CPU cluster (BaseUefiCpuLib, AmdSvsmLib, CcExitLib...) -- all emit ZERO code here
+    (gapaudit +0) but are graph nodes that consume TdxLib, adding TdxLib consumers and flipping the
+    topological sort to put TdxLib before FilterLibNull. The identical modules (Smbios) don't link
+    UefiBootManagerLib, so they keep FilterLibNull-first.
+
+    => NOT fixable by module-INF [LibraryClasses] reorder (confirmed: UBM-first in ConPlatformDxe.inf,
+    full rebuild, ndiff 22128->22123, no flip). The lever is PvUefiLib's MemEncryptSevLib dependency
+    (lane2's PvUefiLib.inf) or whether UefiBootManagerLib should pull PvUefiLib at all. Shared-lib
+    decision -> lane1/lane2. Note ConPlatformDxe is also persistently +64 bytes over target (real
+    size diff, separate from ordering; gapaudit +0 so it's data/padding -- needs its own look).
+
+## Findings 12-13 (CORRECTION: the drop fix is WRONG; target HAS the cluster)
+
+12. Prototyped lane1's plan build-only: default PvUefiLib.inf without MemEncryptSevLib +
+    PvUefiIsConfidential = PvUefiTdxEnabled(). The ORDER flipped exactly as the liborder drop-test
+    predicted (ConPlatformDxe .lst: FilterLibNull 1st, TdxLib 5th, SEV cluster gone). BUT the
+    compare got WORSE: ConPlatformDxe built 24768->22464 vs target 24704. So ours went from +64 to
+    -2240 -- the target CONTAINS ~2240 bytes of the SEV/CPU cluster (MemEncryptSevLib +
+    BaseUefiCpuLib/AmdSvsmLib/CcExitLib/XApic, --whole-archive'd). Dropping MemEncryptSevLib deletes
+    real image code. Findings 10-11's "zero-code phantom cluster" was WRONG: gapaudit +0 meant BOTH
+    sides have the cluster. Reverted. (This is exactly lane4's caveat: liborder's order flip does not
+    mean a byte win; only build+compare decides.)
+
+13. So the G24 family is a PURE link-ORDER difference over the SAME (correct) library set: target
+    places FilterLibNull first, ours places TdxLib first, both with the SEV cluster present. No
+    SEV-cluster INF declares a TdxLib dependency, so there is no single consumer-edge to flip. The
+    order is an emergent property of BaseTools' topological sort over the full graph. Levers
+    exhausted: BaseTools version (ruled out), module-INF [LibraryClasses] reorder (swept, no flip),
+    UefiBootManagerLib internal reorder (no compare effect), dropping MemEncryptSevLib (flips order
+    but removes needed code). No legitimate input change found that keeps all libraries AND
+    reproduces FilterLibNull-first. ConPlatformDxe additionally carries a separate +64-byte residual
+    (not pure order). RECOMMEND: deprioritize the G24 family as not cheaply byte-fixable; reproducing
+    it would need Google's exact per-INF [LibraryClasses] declaration order across several shared
+    libs, for which we have no image evidence.
