@@ -20,7 +20,7 @@ PlatformPei             remaining   MISSING (gap audit): IntelTdxInitialize make
 PvUefiPei               functional  G22
 QemuFwCfgAcpiPlatform   remaining   MISSING (gap audit): three functions ("ACPI PCI PCD Vals", "Unregonized PCI descriptor type", "Filtered whitelist"); CompareOnly approximated
 SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
-Tcg2Pei                 remaining   MISSING (gap audit): PEI ShouldProcessHashExtendEvent gate ("TcgPeiHashLogExtendEvent is disabled"), plus a PCR0 SEV-state event
+Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31; residue is register allocation (lane4, exact-bounds check)
 TdxDxe                  functional  G16; residue is register allocation, inlining and library data (lane4, notes/tdx-g16-shape.md)
 TrEEAcpi                functional  G6 (.asl and own .c functions byte-exact; library set open)

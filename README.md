@@ -92,11 +92,13 @@ Review:
   measurement: TdTcg2Dxe does not re-measure the installed ACPI tables, and runtime-generated tables are
   not in MRTD. Lane3 reports the same gap was fixed in Google's Project Oak stage0 (project-oak/oak#5203;
   not verified here).
-- **The host decides which TPM measurements happen** (G46; reconstructed, policy exact): Tcg2Dxe
-  checks whether the host supplied a firmware version (PvUefi variable FirmwareVersion). If it did, PCR0
-  firmware-blob and POST-code events are skipped; if not, everything except GPT, PCRs above 6, the CRTM
-  version and boot applications on PCR4 is skipped. Skipped events still return success. (This is the
-  TPM path; the TDX RTMR path is TdTcg2Dxe.)
+- **The host decides which TPM measurements happen** (G46, revs 1-3; reconstructed, policy exact):
+  both Tcg2Pei (PEI) and Tcg2Dxe (DXE) check whether the host supplied a firmware version (PvUefi
+  variable FirmwareVersion). If it did, PCR0 firmware-blob and POST-code events are skipped; if not,
+  everything except GPT, PCRs above 6, the CRTM version and boot applications on PCR4 is skipped.
+  Skipped events are not extended or logged, yet the call returns success. A malicious host can
+  therefore steer the guest's TPM measured-boot record from the first PEI measurement on. (This is
+  the TPM path; the TDX RTMR path, TdTcg2Dxe, has no such gate.)
 - **PvUefi runtime calls after the OS starts** (G33; reconstructed): on a confidential guest the
   runtime variable services still go to the host. On TDX the request and response travel in the XMM
   registers of a TDVMCALL (no shared memory buffer; the host sees the contents, as with any host call);
@@ -142,11 +144,11 @@ evidence for every row: `PATCHES.md`.
 ```
 █████████████████████████████▓▓▓▓▓▓▓▓▓▓░
 █ byte-identical rebuild       86 / 119  (72%)
-▓ functionally equivalent      29 / 119  (24%)
-░ remaining                     4 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
+▓ functionally equivalent      30 / 119  (25%)
+░ remaining                     3 / 119  (3%)   of which parked SEV-SNP/SVSM: 0
 ```
 
-Remaining, in progress: AmdSevDxe, PlatformPei, QemuFwCfgAcpiPlatform, Tcg2Pei.  
+Remaining, in progress: AmdSevDxe, PlatformPei, QemuFwCfgAcpiPlatform.  
 Parked (SEV-SNP/SVSM code, inert under TDX, Google's bytes kept): .  
 Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools/progress.py`.
 <!-- progress:end -->
