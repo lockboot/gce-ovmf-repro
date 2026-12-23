@@ -25,7 +25,7 @@ TdxDxe                  functional  G16 revs 1-5, U19/U20; 64 B short; residue T
 UiApp                   functional  no Google change of its own
 Tcg2Dxe                 functional  U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
 PlatformDxe             functional  G32; own functions exact
-PvUefiRuntimeDxe        remaining   G23; thunk, Initialize order, runtime protocol (5 methods) done; missing: the per-module FixedAtBuild values (shared-mem base 0 so the GCD mapping is skipped, and the BOOLEAN gating Commit) (lane5, next); then bytes: .bss order, Query/Export/RegisterEntry bodies, layout
+PvUefiRuntimeDxe        functional  G23 (thunk, Initialize order, runtime protocol with state machine and Commit gate, shared-mem base 0, EFIAPI helpers); residue .bss order, Export body, file layout/__LINE__ (lane5)
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
 
 
