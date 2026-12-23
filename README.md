@@ -57,10 +57,11 @@ Critical:
   crosses it.
 - **GSetup** (G20; reconstructed, not yet byte-identical): enrolls PK, KEK, db, dbx, MokList and
   MokListX from files under `EFI\Google\GSetup` on a disk, and sets up boot entries, when PK is not set.
-- **TdxDxe adds TDX features not in upstream** (G16; observed): at boot the firmware requests a TD quote
-  from the VMM (TDREPORT, then GetQuote through a shared buffer), enables TDX reduced-#VE mode and topology
-  enumeration, and checks the VMM's x2APIC ID configuration. About 275 lines of Google code in the TDX
-  DXE driver; what the quote is used for is not yet reconstructed.
+- **TdxDxe adds TDX features not in upstream** (G16; characterized, not byte-reproduced): at boot the
+  firmware generates a TD report, shares a buffer with the host and asks the VMM for a TD quote
+  (GetQuote), then unshares and frees the buffers, so the guest keeps nothing from the round trip. It
+  also turns on TDX reduced-#VE mode and topology enumeration when TD features0 offers them, and checks
+  the VMM's x2APIC ID configuration. About 275 lines of Google code inlined into the TDX DXE entry point.
 - **Unreviewable binaries in the measured image** (B3, F4): the CSM (SeaBIOS) blob, and until they are
   rebuilt, PvUefiPei, PvUefiRuntimeDxe and TrEEAcpi.
 

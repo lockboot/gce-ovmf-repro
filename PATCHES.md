@@ -76,7 +76,7 @@ but not for the trust question. See README "Security findings" for the summary.
 | G13 | gce | verified | none | VirtioScsiDxe accepts MaxChannel 0 or 1 (upstream: 0 only) | reconstructed from target | `420721f0af` |
 | G14 | gce | verified | review | PciHotPlugInitDxe takes resource-reservation hints from Google (vendor 0x1AE0) PCI bridges as well as Red Hat ones | reconstructed from target | `d1488a13fa` |
 | G15 | gce | verified | review | SmbiosPlatformDxe: SMBIOS tables from fw_cfg `etc/smbios/smbios-tables-uefi` (fallback `smbios-tables`), no PcdQemuSmbiosValidated gate; last-structure/done flags for SmbiosDxe | reconstructed from target | `bae73b0610` |
-| G16 | gce | observed | critical | TdxDxe: ~275 added lines in TdxDxe.c: fetches a TD quote from the VMM at boot (TDREPORT + GetQuote TDVMCALL via a shared buffer), enables TDX reduced-#VE mode and topology enumeration (TDCS_FIELD_CTL / TD features0), checks the VMM's x2APIC ID setup | target strings + ASSERT lines; none of it upstream | - |
+| G16 | gce | characterized | critical | TdxDxe: ~275 lines inlined into TdxDxeEntryPoint, inside the TdIsEnabled() branch before SetMmioSharedBit: (1) TD quote at boot: allocates a TDREPORT buffer and a 2-page quote buffer, shares the quote buffer with the host (MemEncryptTdxSetPageSharedBit), TDG.MR.REPORT (TdCall leaf 4), builds a GetQuote request, TDVMCALL GetQuote (0x10002), clears the shared bit and frees both; (2) reads TD features0 (TdCall leaf 0xb) and, per bits 30/20, enables reduced-#VE and topology enumeration through TDG.VM.RD/WR (leaves 7/8) on TDCS control fields; (3) x2APIC-ID sanity check ("VMM did not configure X2APIC_IDs properly"). The rest of the entry point is upstream; mHexStr is a string-pooling artifact, not a change | target strings, code and ASSERT line map; not upstream; lane3 session | - (not byte-reproduced: the block is inlined, regalloc-bound) |
 | G17 | gce | reproduced | review | NvmExpressDxe: `NvmExpressDriverBindingSupported` refuses Google NVMe controllers (vendor 0x1AE0) marked non-boot by a vendor-specific PCI capability (ID 9, dword+4 >= 5, bit 0 of dword+8 set), via external helper `NvmeIsNonBootDisk`: logs " == Skipping NVMe disk that is not a boot disk" (DEBUG_VERBOSE) and returns EFI_UNSUPPORTED | target code + strings; not upstream; lane3 session | `0bc972c719` |
 | U15 | backport | verified | none | `33f517445b` SmbiosDxe: pointer and buffer overflow (CodeQL) fixes | upstream 2022-11-08 Erich McMillan, in 202305 | `68b4c02da8` |
 | G18 | gce | verified | none | SmbiosDxe: handle-in-use check only after installation (Flag2); SMBIOS tables built only at the last record (Flag1) | reconstructed from target | `50fa708cd8` |
@@ -718,13 +718,13 @@ Every difference from upstream edk2 found while making a module byte-identical, 
 | QemuVideoDxe | Bochs display modes 24-bit instead of 32-bit; several functions rewritten | GCE | none | G27 |
 
 Open (found, not yet reproduced):
-- TdxDxe (G16): every TdxDxe.c ASSERT after line 112 is 275 lines later in the image (upstream's TdxDxe.c
-  is unchanged in those lines up to 2026). Added code, from its strings: "Attempting to get TD quote from
-  VMM", TdReport/TdQuote buffers made shared, "Failed to complete TD GetQuote call", "Reduced VE support
-  enabled", "TD guest topology enumeration support enabled", "VMM did not configure X2APIC_IDs properly",
-  reads of TDCS_FIELD_CTL and TD features0. Not in upstream edk2 at all. Security: critical (the firmware
-  obtains an attestation quote through the host and changes the TD's #VE behaviour). Upstream's
-  MapGPA-retry change (`212cf07aaa`, `8a41004643`) is NOT in the image (its debug strings are absent).
+- TdxDxe (G16): characterized, not byte-reproduced (lane3). Every TdxDxe.c ASSERT after line 112 is
+  275 lines later in the image; the added code is a static block that -Oz inlines whole into
+  TdxDxeEntryPoint (2997 bytes in the image vs 1433 upstream), so matching it is a register-allocation
+  problem with low odds. What it does is in the G16 row: a TD quote fetched through the host at boot,
+  reduced-#VE and topology enumeration switched on from TD features0, an x2APIC-ID check. Upstream's
+  MapGPA-retry change (`212cf07aaa`, `8a41004643`) is NOT in the image; Google's own retry is in
+  BaseMemEncryptTdxLib (G30). Security: critical.
 - PeiCore (G25, observed): Image.c has 3 more lines before line 284 and 25 more between 516 and 825
   (no upstream revision matches, tools/fileversion.py); the functions there differ only by those
   `__LINE__` shifts, so the added lines carry no code of their own visible in the image. The target
