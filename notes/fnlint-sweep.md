@@ -138,3 +138,5 @@ CpuMpPei@280251C4 1, ConPlatformDxe 0, DriverHealthManagerDxe 0, Shell 0.
 - CcExitLib MmioExit EFIAPI: false. BootScriptExecutorDxe (IDENTICAL) links CcExitVcHandler.obj with MmioExit as SysV; making the NAE handlers EFIAPI cost two IDENTICAL modules. The frame delta came from pairing with an unrelated large function.
 - SevNoRepIo return value: false. Hand-written NASM (IoFifoSev.nasm), byte-identical in many IDENTICAL modules.
 - Rule: a lead on a function whose object an IDENTICAL module also links is contradicted; check that first.
+- CoreInsertEventTimer PCD cells: false. CoreInsertEventTimer is already EXACT in DxeCore; mis-anchored.
+- HiiConstructConfigHdr convention: false. Ip4Dxe/SetupBrowser/VlanConfigDxe (IDENTICAL) link the same EFIAPI HiiLib.obj.
