@@ -23,9 +23,9 @@ SecurityStubDxe         functional  B13; SNP page-state via the real AmdSvsmLib 
 Tcg2Pei                 functional  G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
 TdTcg2Dxe               functional  U23, G31; residue is register allocation (lane4, exact-bounds check)
 TdxDxe                  functional  G16; residue is register allocation, inlining and library data (lane4, notes/tdx-g16-shape.md)
-TrEEAcpi                functional  G6 (.asl and own .c functions byte-exact; library set open)
+TrEEAcpi                functional  G6 own code exact; residue = DxeTpmMeasurementLib helpers inlined here, out of line in the image (lane4)
 UiApp                   functional  no Google change of its own
-Tcg2Dxe                 functional  U23, G45, G46 measured-boot gate
+Tcg2Dxe                 functional  U23, G45, G46 rev 2; SVSM path stubbed as in the image; residue PvUefiLib bytes (+47) and own regalloc (lane4 check)
 PlatformDxe             functional  G32; own functions exact
 PvUefiRuntimeDxe        functional  G23 incl. gDS runtime mapping of the PvUefi page; own +17 after the fix; rest is shared PvUefiLib bytes (gapaudit)
 CpuMpPei@280251C4       functional  single-processor copy; G51/G52 logic, no SVSM
