@@ -131,7 +131,7 @@ but not for the trust question. See README "Security findings" for the summary.
 | G54 | gce | reconstructed (semantic) | critical | SecMain (SecTdxHelper.c): SEC accepts TD memory up to 2 TiB (was 4 GiB) but only UNACCEPTED ranges whose TD HOB ResourceAttribute has bit 28 (0x10000000; macro name ours, same value as PI 1.8 HOT_PLUGGABLE), so the host decides per range what SEC accepts eagerly; ValidateHobList allows the bit (and, apparently by mistake, adds 0x10000000 to the valid ResourceType table; reproduced literally). TdxHelperProcessTdHob exact | target code; not upstream; lane1 subagent | `34cbb4b6df` |
 | B8 | build (defines) | verified (layout) | review | `-D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE` (Makefile `DEFINES`) | target module set | n/a |
 | G5 | gce | reproduced | review | VirtioNetDxe: a NULL library (BASE, constructor `SetNetworkingSupportPcds`; library name ours) reads fw_cfg `etc/networking` into PcdNetworkSupport; VirtioNetEntryPoint installs the driver only when it is TRUE, else returns EFI_REQUEST_UNLOAD_IMAGE. Not upstream's UefiDriverEntryPointFwCfgOverrideLib / b9cb18206a | target code + strings; not upstream | `41241e28dc` |
-| G6 | gce | reconstructed (semantic) | review | TrEEAcpi: TrEE-era TPM2 ACPI publisher (ancestor of Tcg2Acpi): measures and installs its SSDT (OEM Table Id "Tpm2Tabl", TNVS OpRegion via AssignOpRegion, 34-byte TCG_NVS) and a fixed 52-byte TPM2 table; no SMM, PP or _DSM. Source replaces the binary stand-in; .c follows the decode, .asl is semantic so `make baseline` overlays the target's compiled .aml | target strings + control flow; not upstream; lane3 session | `d2909ddde5` (lane3 `0d49e18b69`) |
+| G6 | gce | reconstructed (.asl byte-exact; .c semantic) | review | TrEEAcpi: TrEE-era TPM2 ACPI publisher (ancestor of Tcg2Acpi). The .asl is byte-exact (rev 2): the SSDT publishes \_SB.TPM with a fixed TPM CRB MMIO window (OperationRegion TPMR at 0xFED40000, length 0x5000; ACC0, PPRP/PPRQ/LPPR fields), _STA (0 when ACC0 is 0xFF, else 0x0F) and a TCG _DSM dispatching hardware info, Physical Presence and Memory Clear; OEM Table Id "Tpm2Tabl", OEM Revision 0x1000; iasl 20250807 compiles it to the image's 790-byte table, so the baseline no longer overlays it. The .c still models AssignOpRegion ('TNVS'), which this SSDT does not have; it is being checked against the target .efi (rev 3) | target .aml, strings, control flow; not upstream; lane3, lane4 | `d2909ddde5`, `18f30f52dc` (lane4 `3d17cbf687`) |
 | U-z | backport | ruled-out | n/a | `aca75d3c08` CLANGDWARF common-page-size + `ClangBase.lds` COMMONPAGESIZE (all modules go 4K; target keeps 0x40 except runtime) | upstream 2024-12-06 | - |
 | U-w | backport | ruled-out | n/a | `b9cb18206a` virtio-net fw_cfg switch via upstream override lib (target uses Google's own, see G5) | upstream 2024-11-08 | - |
 | B6 | build | verified (see B11) | review | Crypto is **BoringSSL** (window `33d1049b1f`..`e88e506969`^, Feb-Apr 2025, `-O0`, C++) under upstream `BaseCryptLib` hash code; PKCS#7/X.509 via host (`PvUefiLib`) | target strings, assert lines, HLIL | - |
@@ -770,10 +770,12 @@ SEV-SNP / SVSM code under TDX (audit, lane3; full notes in `notes/svsm-tdx-reach
 - Reset vector / earliest SEC (`notes/reset-vector-tdx-review.md`): on the TD entry path the only operations
   before the guest type is set to TDX are a GDT load and four CPUIDs in IsTdx (leaves 0, 1, 0, 0x21); no
   RDMSR/WRMSR, GHCB, TDCALL/VMCALL or port I/O. The reset vector is upstream's.
-- Open: lane3's byte scan finds no RMPADJUST or PVALIDATE instructions in CpuMpPei, CpuDxe or
-  BootScriptExecutorDxe (one PVALIDATE in AmdSevDxe), while the CPU/SEC reconstruction saw an
-  `AmdSvsmLib.c` ASSERT and AmdSvsmSnpVmsaRmpAdjust in MpInitLib; being reconciled (the call may go
-  through the SVSM calling protocol rather than the instruction).
+- The real OvmfPkg AmdSvsmLib (not AmdSvsmLibNull) is linked into SecMain, the larger copies of CpuMpPei
+  (EDADEB9D) and CpuDxe (1A1E4886), and AmdSevDxe. AmdSvsmSnpVmsaRmpAdjust (CpuMpPei @0x3a24) has both
+  arms: the SVSM calling protocol (VMGEXIT to the calling area) when an SVSM is present, else the RMPADJUST
+  instruction; CcExitLib carries the SVSM calling-area #VC handling. All inert on a TD (SevSnpIsEnabled is
+  FALSE). The smaller CpuMpPei/CpuDxe copies have no AmdSvsmLib. Open: why the image carries two copies of
+  each and which one a TDX boot dispatches.
 
 Open (found, not yet reproduced):
 - TdxDxe (G16): characterized, not byte-reproduced (lane3). Every TdxDxe.c ASSERT after line 112 is

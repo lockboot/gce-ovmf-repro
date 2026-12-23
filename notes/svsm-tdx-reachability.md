@@ -67,22 +67,23 @@ SEV_STATUS MSR is never consulted. **All SEV/SNP/SVSM code is reachable-but-iner
 | Module | SEV/SVSM code present | Call path to it | Guard | Verdict on TDX |
 |---|---|---|---|---|
 | SecMain | SEV-ES GHCB MSR protocol (WRMSR/RDMSR 0xC0010130: 0xfffcc765, 0xfffcc801, 0xfffcf94f, 0xfffdb8cd–0xfffdb9f4); SevSnp predicate 0xfffdb917 | SEC reset -> CcExitLib #VC / VmgExit helpers | #VC is never raised on a TD (TDX delivers #VE/0x14, not #VC/0x1D); SEV helpers behind SevEs/Snp predicates | reachable but INERT; the TD runs the #VE path (0xfffce47d, #VE handler) instead. The GHCB-MSR code is SEV-only and the #VC vector is not delivered to a TD. |
-| CcExitLib (#VC handler, SVSM calling-area MSR) | CONFIRMED: `AsmVmgExit` leaf (`vmgexit; ret`, e.g. CpuMpPei 0x4ec0) + GHCB MSR 0xC0010130, linked into CpuDxe/CpuMpPei/BootScriptExecutorDxe/AmdSevDxe (1 vmgexit each) | called only from the SEV-ES #VC handler / GHCB protocol, behind SevEsIsEnabled; #VC/0x1D IDT vector | #VC/0x1D not delivered to a TD; SEV-ES gate FALSE | **CONFIRMED** registered, never invoked -> INERT (disasm, item 2) |
+| CcExitLib (#VC handler, SVSM calling-area MSR) | CONFIRMED PRESENT: `AsmVmgExit` leaf (`vmgexit; ret`) + GHCB MSR 0xC0010130 + SVSM CAA handling; the real CpuMpPei/CpuDxe copies carry 9 VMGEXIT sites each (GHCB + SVSM protocol) | SEV-ES #VC handler / GHCB + SVSM calling protocol, behind SevEsIsEnabled/SevSnpIsEnabled; #VC/0x1D IDT vector | #VC/0x1D not delivered to a TD; SEV gates FALSE | **CONFIRMED** present, registered, never invoked -> INERT (disasm, item 2) |
 | AmdSevDxe | SEV detect (0x40063c..0x400650, 0x401194..); SNP page-state/validate path | AmdSevDxeEntryPoint (DEBUG "AmdSevDxeEntryPoint" 0x405d56) | entry gated by SevIsEnabled/CcProbe; SNP work gated by SevSnpIsEnabled | reachable but INERT (SevIsEnabled FALSE); on a TD its real job is the TDX memory-accept/attr path, not SEV. |
 | TpmMmioSevDecryptPei | SEV page decrypt (SetMemoryEncDec 0x8b930d; SEV detect 0x8b512c, 0x8b6419) | PEIM entry (own entry fns byte-exact) | SetMemoryEncDec / page-state gated by SevIsEnabled | reachable but INERT; module entry runs, SEV decrypt is a no-op under TDX. SEV-only module per the TDX-focus decision. |
 | MemEncryptSevLib (SetMemoryEncDec, InternalSetPageState, PVALIDATE, SnpPageStateFailureTerminate) | yes (seen in TpmMmioSevDecryptPei's link set) | callers in AmdSevDxe/IoMmuDxe/FvbServicesRuntimeDxe/TpmMmio | each entry starts with SevIsEnabled/SevSnpIsEnabled early-return | reachable but INERT (early-return when not SEV) |
 | IoMmuDxe | CONFIRMED: MemEncryptSevLib SEV detect (CPUID 0x8000001F @0x713, RDMSR SEV_STATUS @0x720), SEV-aware port I/O (0x730/0x7d0), SNP page-state + GHCB MSR 0xC0010130 (@0xbb4), work-area gate @0x826 | IoMmuDxe Map/Unmap -> MemEncryptSev*; on TDX uses MemEncryptTdx (G30) | SEV core @0x6f0 returns 0 on TD (CPUID 0x8000001F bit1 clear @0x719) | **CONFIRMED** SEV branch INERT; port-I/O takes non-SEV `rep ins/outs`; the TDX branch (MemEncryptTdx) is active (disasm, item 2) |
 | FvbServicesRuntimeDxe | CONFIRMED: identical MemEncryptSevLib (CPUID 0x8000001F @0x1643, RDMSR SEV_STATUS @0x1650, GHCB MSR @0x1ae4) | FVB init / varstore share | SEV core returns 0 on TD | **CONFIRMED** INERT on TDX (disasm, item 2) |
-| CpuMpPei / CpuDxe | CONFIRMED: only SEV detect (CPUID 0x8000001F) + CcExitLib `AsmVmgExit` leaf (1 vmgexit). **No RMPADJUST, no PVALIDATE, no SVSM VMSA code present at all** (byte scan) | MpInitLib AP bring-up | SEV detect FALSE on TD; #VC never delivered | **CONFIRMED** INERT; TD AP bring-up uses the TDX mailbox. *Corrects earlier [INFER]: the SVSM RMPADJUST/VMSA path is NOT compiled in* (disasm, item 2) |
-| BootScriptExecutorDxe | CONFIRMED: SEV detect + 1 CcExitLib `AsmVmgExit`; no RMPADJUST/PVALIDATE/SVSM | S3 boot script | SEV detect FALSE on TD | **CONFIRMED** INERT (and GCE ships no NV varstore/S3); no SVSM compiled in (disasm, item 2) |
-| MpInitLib | CONFIRMED (via CpuMpPei/CpuDxe above): no RMPADJUST/SVSM; SEV-ES #VC helper only | AP bring-up | SevEsIsEnabled FALSE on TD | **CONFIRMED** INERT; SVSM path not present (disasm, item 2) |
+| CpuMpPei / CpuDxe | CONFIRMED PRESENT: real OvmfPkg AmdSvsmLib (`AmdSvsmLib.c` string, "Vmsa"). `AmdSvsmSnpVmsaRmpAdjust` (CpuMpPei.0 @0x3a24) has BOTH arms: SVSM-present check (global @0x1385c + `[+0x148]`) -> SVSM calling protocol (VMGEXIT/CAA, `call 0x3abe`), else direct `RMPADJUST` leaf (`call 0x6250`, opcode @0x6259). 1 RMPADJUST + 9 VMGEXIT per module | MpInitLib AP creation (CreateSevEsVmsa / vCPU SVSM path) | reached only when SevSnpIsEnabled (AP VMSA creation); SVSM arm needs AmdSvsmIsSvsmPresent too | **CONFIRMED present, INERT on TD**: SevSnpIsEnabled FALSE -> MpInitLib never calls it; TD AP bring-up uses the TDX mailbox (disasm, item 2 rev 2) |
+| BootScriptExecutorDxe | PRESENT: `AmdSvsmLib.c` not in this module; 1 CcExitLib `AsmVmgExit`, no RMPADJUST/PVALIDATE (it does no AP VMSA work) | S3 boot script | SEV detect FALSE on TD | **CONFIRMED** INERT (and GCE ships no NV varstore/S3) (disasm, item 2) |
+| MpInitLib | links the real AmdSvsmLib (above). Calls `AmdSvsmSnpVmsaRmpAdjust` on the SEV-SNP AP-creation path | AP bring-up | SevSnpIsEnabled FALSE on TD | **CONFIRMED** present, INERT on TD; SVSM/RMPADJUST never reached (disasm, item 2 rev 2) |
 
 ## 3. Findings to flag
 
 1. **No SEV/SNP/SVSM code is *active* on a correctly-built Intel TD.** Every path
    is gated by a `MemEncryptSev*IsEnabled()` that is FALSE, or by the #VC vector
-   that a TD never receives. The SEV/SNP code is present (upstream, shipped) but
-   inert; the SVSM VMSA/RMPADJUST code is not even compiled in (finding 6).
+   that a TD never receives. The SEV/SNP code — and the real OvmfPkg AmdSvsmLib
+   (SVSM VMSA/RMPADJUST + CAA protocol, finding 6) — is present (upstream, shipped)
+   but inert.
 
 2. **The SEV gate rests on a host-SET-at-build, measured value, not a live host
    channel.** `CPUID(0x8000001F)` comes from the TD CPUID config table
@@ -116,20 +117,31 @@ SEV_STATUS MSR is never consulted. **All SEV/SNP/SVSM code is reachable-but-iner
    flag (`*0x80d148`); it is not a SEV/SNP capability bit, so it does not affect
    SEV detection — noted only so a reader of the config isn't surprised by it.
 
-6. **The SVSM AP-bring-up / VMSA path is NOT compiled into this image** (item 2,
-   disasm). Byte scan of CpuMpPei, CpuDxe and BootScriptExecutorDxe finds **zero**
-   `RMPADJUST` (`f3 0f 01 fe`) and zero `PVALIDATE` (`f2 0f 01 ff`) instructions;
-   only AmdSevDxe has one PVALIDATE (its SNP page-validate path). This corrects the
-   earlier [INFER] that AmdSvsmLib's RMPADJUST/VMSA code was present-but-inert — it
-   is simply absent (null AmdSvsmLib instance). So there is no SVSM calling-area or
-   VMSA attack surface to reason about on this build at all; TD AP bring-up is the
-   TDX mailbox.
+6. **The real OvmfPkg AmdSvsmLib (RMPADJUST/VMSA + SVSM calling protocol) IS
+   compiled into this image — present but inert on a TD** (item 2 rev 2, disasm).
+   `AmdSvsmLib.c` appears in SecMain, CpuMpPei, CpuDxe and AmdSevDxe (OvmfPkg's real
+   lib, not UefiCpuPkg `AmdSvsmLibNull`/`AmdSvsmLibNull.c`). `AmdSvsmSnpVmsaRmpAdjust`
+   (CpuMpPei.0 @0x3a24) selects on an SVSM-present global (`@0x1385c` + `[+0x148]`):
+   if SVSM present -> SVSM calling protocol (VMGEXIT to the CAA, `call 0x3abe`); else
+   the direct `RMPADJUST` leaf (`call 0x6250`, opcode `f3 0f 01 fe` @0x6259).
+   CcExitLib's #VC handler carries the SVSM CAA MSR handling. It is all inert under
+   TDX: the VMSA/RMPADJUST path is reached only via MpInitLib AP creation on the
+   SEV-SNP path (SevSnpIsEnabled FALSE on a TD), and the SVSM arm additionally needs
+   AmdSvsmIsSvsmPresent; TD AP bring-up is the TDX mailbox.
+
+   **Correction history:** my first item-2 pass reported "no RMPADJUST/PVALIDATE/
+   SVSM compiled in" — that was WRONG. The image has two copies each of CpuMpPei
+   (GUIDs EDADEB9D / 280251C4) and CpuDxe (1A1E4886 / 6490F1C5); I had disassembled
+   the smaller copies, which lack AmdSvsmLib. The larger copies (CpuMpPei.0 81856 B,
+   CpuDxe.0 140416 B) carry it. [OPEN: why two copies, and which is dispatched on a
+   TDX boot — follow-up; does not change the inert verdict since both are SEV-gated.]
 
 ## Caveats
 - RESOLVED (item 2): CcExitLib, IoMmuDxe, FvbServicesRuntimeDxe, CpuMpPei, CpuDxe,
   BootScriptExecutorDxe, MpInitLib verdicts are now CONFIRMED from disassembly
   (see the per-module table and findings 4/6). The earlier [INFER] caveat is
-  retired.
+  retired. NB finding 6's correction history: the SVSM code IS present (I initially
+  misread it as absent by scanning the wrong module copy).
 - The TDX-module's exact CPUID-virtualisation policy for AMD leaf 0x8000001F
   (does it force 0, or pass the TD-config value?) is asserted from how SecMain
   consumes the config table, not from the module itself.

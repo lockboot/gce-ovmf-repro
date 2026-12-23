@@ -97,9 +97,10 @@ def main():
         aml_out = os.path.join(out, name + ".aml")
         if os.path.exists(aml_out) and name not in PCD_DB:
             # ASL module (e.g. TrEEAcpi): the target's compiled table replaces ours until the
-            # reconstructed .asl compiles byte-identically.
+            # reconstructed .asl compiles byte-identically; once it does, the overlay is skipped so
+            # the report shows the .aml as reproduced and only the PE32 as a gap.
             aml = next((b for t, b in secs if t == RAW and not is_vfruni_table(b)), None)
-            if aml is not None:
+            if aml is not None and open(aml_out, "rb").read() != aml:
                 open(aml_out, "wb").write(aml)
                 wrote.append("aml")
         lines.append(f"{name:36} {key[1]}  {m.group(1).decode()}  [{','.join(wrote)}]")
