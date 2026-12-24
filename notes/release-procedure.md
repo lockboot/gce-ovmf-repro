@@ -18,10 +18,17 @@ is never published. Two kinds of release:
   GitHub *pre-release*, accompanied by the `fddiff` report of what still differs. It is never offered
   as a substitute for Google's image.
 
+A release is one-per-blob: it corresponds to a single chosen upstream Google TDX blob (the pinned
+`images/gce-ovmf-tdx-624ac419.fd`), and its endorsement is the detached `<sha384>.fd.signed` for that
+blob. Releasing another blob means adding its `SHA256SUMS` + `OBJ_` entry and tagging for it.
+
 ## Trust chain (what the release proves)
 1. **Reproducible build.** `SOURCE_DATE_EPOCH`, the pinned LLVM-trunk toolchain snapshot, and the
    fixed Blaze workspace path are all in the `Makefile`, so the build is deterministic and the
-   embedded paths match Google's.
+   embedded paths match Google's. `make build`/`make baseline` first runs the `patches` target, which
+   applies the carried GCE source patches (`patches/boringssl/*.patch`, PATCHES.md B100) to the
+   pinned submodule's working tree; `.gitmodules` marks that submodule `ignore=dirty` so the applied
+   patch keeps the tree clean. The exact-hash build therefore includes those patches by construction.
 2. **Exact FD assembly.** `make baseline` rebuilds the `.fd` substituting Google's sections for the
    modules not yet reproduced and checks the SHA-256 (`tools/hashcheck.py`). This proves FV assembly,
    compression and padding are byte-exact; only module content remains (`baseline-blobs.txt`).
@@ -79,12 +86,12 @@ is never published. Two kinds of release:
   tools/trust/GCE-cc-tcb-root_1.crt`. Both confirm Google's TCB signature verifies over the
   published bytes, anchored to the pki.goog root.
 
-## Open item for the user (not decided here)
+## Csm16 (decided, user 2026-12-25)
 The published from-source `OVMF.fd` embeds the `Csm16` SeaBIOS blob (built with `GCE_BLOBS=TRUE`; a
-bootable CSM image needs it). SeaBIOS is LGPL, and the blob is Google's. Whether the project
-redistributes that blob inside the released `.fd`, ships a Csm16-excluded variant, or waits on the
-SeaBIOS source request (README "Open request") is a licensing/policy decision for the user. The
-draft labels and hashes it as a declared input but does not resolve redistribution.
+bootable CSM image needs it). DECISION: Csm16 is pulled in from the image as a declared input --
+listed with its SHA-256 and provenance (SeaBIOS 1.8.2-google, from the image) in
+`declared-inputs.txt` -- until Google provides the SeaBIOS source (README "Open request"). There is
+NO Csm16-excluded variant. It is never presented as built from source.
 ```
 Local parity (optional): `make release-verify` runs tools/release-verify.py on out/*/OVMF.fd
 against the fetched endorsement; see the Makefile draft snippet in release-makefile.draft.
