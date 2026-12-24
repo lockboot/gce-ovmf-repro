@@ -33,7 +33,8 @@ The image has no symbols, and similarity-based pairing mis-places small or restr
 | Tool | What it does |
 |---|---|
 | `variants.py` | Compiles C variants of one function exactly as the build does and ranks them against the image. The authoritative per-function gate (`d-ins 0` = byte-exact). |
-| `varsearch.py` | Automated mutation search on top of `variants.py` (types, declaration order, condition order, assert form, status polarity, early return, linkage, cached pointer/uncache, loop form, split variable, callee-cast narrowing), singles then pairs. Treat any non-exact improvement as a hypothesis to check against the image. |
+| `varsearch.py` | Operator library for the source-mutation search: ~22 composable mutations (commute, stmtswap, debugargs, ternary, declorder, condorder, eqsucc, loopform, cachedptr, earlyreturn, ...), each flagged safe/unsafe, plus the line_neutral() filter (every ASSERT/DEBUG/__LINE__ keeps its logical line). Details in tools/README-varsearch.md (lane3). |
+| `varbeam.py MOD FN` | Beam-search driver over varsearch's operators: K-wide beam, N generations, parallel compiles through variants.py, line-neutral and safe-only by default (`--unsafe` results are tagged leads, never fixes); emits the best variant with rrdiff and a source diff for a lane to vet (lane5). |
 | `formscan.py` | Scans non-exact functions for ASSERT_EFI_ERROR vs ASSERT form, `== EFI_SUCCESS` vs `EFI_ERROR` polarity, and permuted parameter order. |
 | `convscan.py` | Infers each callee's calling convention from how the image's call sites treat it (what survives the call, shadow space). A mismatch between image and source was the cause of many "register-only" differences. |
 | `calltargets.py` | Finds exact functions whose calls resolve to a different callee in the image. Cross-check any hit against an IDENTICAL module before acting (pairing can be fooled by duplicate bodies). |

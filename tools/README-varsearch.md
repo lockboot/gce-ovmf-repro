@@ -1,0 +1,79 @@
+# Automated source-mutation search (varsearch.py + varbeam.py)
+
+Hand-trying source forms one `make build` at a time is the bottleneck for the last hard-core
+non-exact functions (register-seating / block-placement / ConstantHoisting tie-breaks). This pair of
+tools automates it: generate **behaviour-preserving, line-neutral** source mutations of ONE function,
+compile each in seconds (single-TU, no full build) via `variants.py`, score against the image, and
+search combinatorially, surfacing the best variants as a diff a human vets before committing.
+
+- **`varsearch.py`** — the OPERATOR LIBRARY (owned by lane3) + the original singles/pairs driver.
+- **`varbeam.py`** — the K-wide BEAM driver (owned by lane5); `import varsearch as VS`, uses
+  `VS.OPERATORS`, `VS.line_neutral`, `VS.logical_line_sites`, `VS.source_diff`.
+
+Both build on `variants.py` (single-TU recompile + per-function byte gate + bytes/insn/imm/sim ranking)
+and never touch `edk2/`. Run from the repo root after a `make build`.
+
+## What it optimises for
+
+`variants.py` masks relocation fields, so a variant's compiled object bytes ARE its final linked bytes
+for the function. Ranking key, best first: `bytes-exact` (same bytes outside relocations — a real
+hit), then `insn-exact` (same normalized instructions), `imm-exact` (differs only in immediates, i.e.
+a `__LINE__`/frame-offset shift = a line-neutrality miss or a near-hit), then `sim` (difflib ratio).
+**Only a bytes-exact hit is self-justifying**; everything else is a LEAD to explain against the image.
+
+## Operator contract (what varbeam imports)
+
+`VS.OPERATORS` is a list of pure callables:
+
+    op(fn: str) -> iterable[(label: str, variant_text: str)]
+
+`variant_text` is the FULL mutated function text (not a find/replace), so the beam composes freely:
+`op(parent_member_text)` on every beam member each generation. `label` carries a category prefix for
+provenance/weighting (see below). Operators have no I/O and no global state.
+
+Hard constraints (lane1): every mutation is **behaviour-preserving** (only the provably-safe transforms
+below) and the search keeps only **line-neutral** variants —
+`VS.line_neutral(ORIGINAL_base_fn, variant)` returns True iff the variant has the same line count AND
+every `ASSERT`/`DEBUG`/`__LINE__` site keeps its logical line number (tools/linelogic.py logic, honouring
+`#line`). Called with the ORIGINAL committed source (not the parent beam member) so the whole mutation
+chain stays neutral vs what will be committed. `--allow-line-shift` includes the line-shifting ops to
+surface imm-exact leads (then place the change line-neutrally by hand).
+
+## Operators (label prefix -> transform)
+
+Line-neutral (default beam):
+- `type.` / `ptype.` / `castparam.` — retype an int local / by-value int param / to the body's cast type
+- `declswap.` — swap adjacent local declarations;  `stmtswap.` — swap adjacent independent assignments
+- `moveassign.` — move a straight-line assignment down to its first use
+- `cond.` — reverse/rotate the operands of an `&&`/`||` chain in an `if`
+- `commute.` — swap a relational comparison's operands and flip it (`A < B` -> `B > A`): reseats the
+  cmp operand order + cmov polarity (ApplyPcd's `cmpw`, FindBootCsv's loop bound, GetBootInfo)
+- `dbgargs.` — permute a multi-arg DEBUG's trailing args (shapes end-of-fn live ranges; CHANGES debug
+  output, vet the format) ; `rw.*` — if/else <-> early-return/goto/invert (variants.py rewrites)
+- `assert.` / `eqsucc.` / `assertcollapse.`/`assertexpand.` — ASSERT_EFI_ERROR<->ASSERT(!EFI_ERROR),
+  `!EFI_ERROR`<->`==EFI_SUCCESS`, if(C){ASSERT(FALSE)}<->ASSERT(!C)
+- `deadinit.` — drop a dead initialiser;  `while.` — for<->while;  `uncache.` — re-inline a cached field
+- `static.`/`unstatic.` — toggle STATIC on a local (emission/DCE lever)
+
+Line-shifting (only under `--allow-line-shift`, imm-exact leads):
+- `ternary.` (LHS=C?A:B -> if/else), `split.`/`combine.` (init<->decl+assign), `cacheptr.` (cache an
+  array base), `splitvar.` (second live copy of a value), `loop.cpupause`/`loop.memoryfence`.
+
+## A hit is a LEAD, not a commit
+
+varsearch ranks by BYTES; it does not understand semantics. A type narrowing can lower d-ins while
+being wrong (truncating an address / SEV C-bit / TDX shared bit above bit 31). A `dbgargs`/`commute`
+hit is the image's form only if the image truly has it. Every hit must pass a full `make build` +
+all-consumer exact-set check (varsearch rebuilds one TU in isolation) before committing. The report
+says so, and emits `VS.source_diff(orig, best, label)` — the diff a human applies.
+
+## Usage
+
+    # singles + pairs (varsearch's own driver)
+    python3 -I tools/varsearch.py <Module> <Function> [--target-range START-END] [--singles-only]
+    # K-wide beam over N generations (lane5's driver; background-friendly)
+    python3 -I tools/varbeam.py   <Module> <Function> [--width K] [--gens N] [--allow-line-shift] ...
+
+Pass `--target-range` (hex, from fnbound/verify-lead) whenever the auto-estimated target window does
+not match the function's instruction count (a wrong window corrupts the ranking, not the byte GATE).
+Run a per-function sweep as a background job; the GATE line proves the harness reproduces our build.

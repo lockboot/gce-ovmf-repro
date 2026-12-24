@@ -536,10 +536,224 @@ def mut_uncache(fn):
         yield (f"uncache.{name}", "\n".join(out), None)
 
 
+_TERNARY = re.compile(
+    r"^(?P<indent>[ \t]*)(?P<lhs>[A-Za-z_][\w.>()\[\] -]*?)\s*=\s*"
+    r"(?P<cond>[^;?]+?)\s*\?\s*(?P<a>[^;:?]+?)\s*:\s*(?P<b>[^;?]+?)\s*;\s*$", re.M)
+
+
+def mut_ternary(fn):
+    """LHS = COND ? A : B;  ->  if (COND) { LHS = A; } else { LHS = B; }  NOT line-neutral (+4 lines),
+    so only surfaces under --allow-line-shift; a bytes/imm-exact hit means the image uses the branch
+    form (a cmov-vs-branch choice, e.g. the close-status fold). Simple scalar LHS/A/B only, no nested ?:."""
+    for m in _TERNARY.finditer(fn):
+        ind = m.group("indent")
+        lhs = m.group("lhs").strip()
+        repl = (f"{ind}if ({m.group('cond').strip()}) {{\n"
+                f"{ind}  {lhs} = {m.group('a').strip()};\n"
+                f"{ind}}} else {{\n"
+                f"{ind}  {lhs} = {m.group('b').strip()};\n"
+                f"{ind}}}")
+        yield (f"ternary.{m.start()}", fn[:m.start()] + repl + fn[m.end():], None)
+
+
+_OPERAND = (r"(?:\([A-Za-z_][\w ]*\**\)\s*)?[*&]?[A-Za-z_]\w*"
+            r"(?:(?:->|\.)[A-Za-z_]\w*|\[[^\]\[]*\])*"
+            r"|0[xX][0-9a-fA-F]+[uUlL]*|[0-9]+[uUlL]*")
+_REL_FLIP = {"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+_RELOP = re.compile(rf"(?P<l>{_OPERAND})\s*(?P<op>(?<![<>])(?:<=|>=|==|!=|<|>)(?![<>=]))\s*(?P<r>{_OPERAND})")
+
+
+def mut_commute(fn):
+    """Swap a relational comparison's operands and flip the relation (A < B -> B > A): always behaviour-
+    identical, but reseats which operand clang subtracts -> the cmp operand order and cmov polarity
+    (ApplyPcd's cmpw %cx,%di, FindBootCsv's loop bound, GetBootInfo's merged check). Line-neutral.
+    Simple operands only (ident/member/index/cast/number); shift operators <<,>> are guarded out."""
+    for m in _RELOP.finditer(fn):
+        l, op, r = m.group("l").strip(), m.group("op"), m.group("r").strip()
+        new = f"{r} {_REL_FLIP[op]} {l}"
+        yield (f"commute.{m.start()}", fn[:m.start()] + new + fn[m.end():], None)
+
+
+_ASSIGN_STMT = re.compile(r"^(?P<indent>\s*)(?P<lhs>[A-Za-z_]\w*)\s*=\s*(?P<rhs>[^;=][^;]*);\s*$")
+
+
+def mut_stmtswap(fn):
+    """Swap two ADJACENT independent simple-assignment statements (bare-identifier LHS, no calls in the
+    RHS): reorders them in source, reseating accumulator registers / store order (e.g. the local-NULL
+    init block whose order sets the stack-slot zeroing order in GetBootInfo). Line-neutral. Swapped only
+    when neither statement's LHS is referenced by the other, so behaviour is preserved."""
+    lines = fn.split("\n")
+    for i in range(len(lines) - 1):
+        a, b = _ASSIGN_STMT.match(lines[i]), _ASSIGN_STMT.match(lines[i + 1])
+        if not (a and b):
+            continue
+        if "(" in a.group("rhs") or "(" in b.group("rhs"):      # calls: ordering has side effects
+            continue
+        la, lb = a.group("lhs"), b.group("lhs")
+        ref = lambda name, s: re.search(rf"(?<![\w.]){re.escape(name)}(?![\w])", s) is not None
+        if ref(la, lines[i + 1]) or ref(lb, lines[i]):          # dependent -> order matters
+            continue
+        out = lines[:]
+        out[i], out[i + 1] = out[i + 1], out[i]
+        yield (f"stmtswap.{la}.{lb}", "\n".join(out), None)
+
+
+def _debug_calls(fn):
+    """Yield (inner_start, inner_end, args) for each `DEBUG ((LEVEL, FMT, ...))`: args is the top-level
+    comma-split list (LEVEL, FMT, then the varargs), each piece carrying its own surrounding whitespace
+    so ','.join(args) reproduces the original inner text exactly."""
+    i = 0
+    while True:
+        j = fn.find("DEBUG ((", i)
+        if j < 0:
+            return
+        k = j + len("DEBUG (")          # index of the inner '('
+        depth, p = 0, k
+        while p < len(fn):
+            if fn[p] == "(":
+                depth += 1
+            elif fn[p] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            p += 1
+        if p >= len(fn):
+            return
+        inner = fn[k + 1:p]
+        args, d, cur = [], 0, ""
+        for c in inner:
+            if c in "([{":
+                d += 1
+            elif c in ")]}":
+                d -= 1
+            if c == "," and d == 0:
+                args.append(cur)
+                cur = ""
+            else:
+                cur += c
+        args.append(cur)
+        yield (k + 1, p, args)
+        i = p + 1
+
+
+def mut_debugargs(fn):
+    """Permute the trailing arguments of a multi-arg DEBUG (LEVEL and the format string stay put): the
+    order the varargs are materialised shapes end-of-function live ranges / accumulator register seats
+    (lane5: ApplyPcdWindowOverrides' 6-arg DEBUG). Each arg keeps its own source line, so a permutation is
+    line-neutral. It CHANGES debug OUTPUT (which value prints at each %spec), so a bytes/imm-exact hit is
+    the image's arg order -- vet the format still reads right (cf. lane3 G202's %c/%x dump). Yields
+    pairwise swaps + reversal + rotations of the varargs (bounded)."""
+    import itertools
+    for start, end, args in _debug_calls(fn):
+        if len(args) < 4:                       # LEVEL, FMT, + >= 2 varargs
+            continue
+        head, va = args[:2], args[2:]
+        n = len(va)
+        cand = [("swap%d_%d" % (a, b), [va[c] for c in range(n)]) for a, b in itertools.combinations(range(n), 2)]
+        for lab, p in cand:                     # perform each pairwise swap
+            a, b = (int(x) for x in lab[4:].split("_"))
+            p[a], p[b] = p[b], p[a]
+        cand.append(("rev", va[::-1]))
+        cand += [("rot%d" % r, va[r:] + va[:r]) for r in range(1, n)]
+        seen = {tuple(va)}
+        for lab, p in cand:
+            if tuple(p) in seen:
+                continue
+            seen.add(tuple(p))
+            yield (f"dbgargs.{start}.{lab}", fn[:start] + ",".join(head + p) + fn[end:], None)
+
+
+# ---------------------------------------------------------------- line-neutrality (lane1 hard constraint)
+_LINE_DIRECTIVE = re.compile(r"^\s*#line\s+(\d+)")
+_LINE_SITE = re.compile(r"\b(ASSERT|ASSERT_EFI_ERROR|ASSERT_RETURN_ERROR|DEBUG)\s*\(")
+
+
+def logical_line_sites(text):
+    """[(logical_line, kind)] for each ASSERT/DEBUG/__LINE__-stamping site in `text`, honouring `#line`
+    directives exactly as tools/linelogic.py does. The logical number is the value the compiler bakes
+    into DebugAssert()'s __LINE__ immediate, so two function texts with the same list stamp identical
+    __LINE__ bytes."""
+    logical = 1
+    out = []
+    for line in text.split("\n"):
+        md = _LINE_DIRECTIVE.match(line)
+        if md:
+            logical = int(md.group(1))
+            continue
+        hit = _LINE_SITE.search(line)
+        if hit:
+            out.append((logical, hit.group(1)))
+        logical += 1
+    return out
+
+
+def line_neutral(orig, var):
+    """True iff swapping `var` in for `orig` shifts NO baked __LINE__: same total line count (so nothing
+    below the function in the file moves) AND every ASSERT/DEBUG site keeps its logical line number (so
+    the function's own asserts are unchanged). lane1's hard search constraint."""
+    if orig.count("\n") != var.count("\n"):
+        return False
+    return logical_line_sites(orig) == logical_line_sites(var)
+
+
+def source_diff(orig_fn, var_fn, tag):
+    """Unified diff of the function source: current -> variant (what a human applies, not the asm diff)."""
+    import difflib
+    return "\n".join(difflib.unified_diff(
+        orig_fn.split("\n"), var_fn.split("\n"),
+        fromfile="current", tofile=f"variant[{tag}]", lineterm=""))
+
+
 # whole-text single mutators (yield (tag, text, None)); not composed into pairs
 WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign, "loopform": mut_loopform,
                    "cachedptr": mut_cachedptr, "uncache": mut_uncache, "assertblock": mut_assertblock,
-                   "moveassign": mut_moveassign, "splitvar": mut_splitvar, "castparam": mut_castparam}
+                   "moveassign": mut_moveassign, "splitvar": mut_splitvar, "castparam": mut_castparam,
+                   "ternary": mut_ternary, "commute": mut_commute, "stmtswap": mut_stmtswap,
+                   "debugargs": mut_debugargs}
+
+
+# ---------------------------------------------------------------- OPERATORS registry (beam driver API)
+# tools/varbeam.py (the K-wide beam, lane5) imports this. Contract: each operator is a pure callable
+#   op(fn: str) -> iterable[(label: str, variant_text: str)]
+# where variant_text is the FULL mutated function text (ready to compile), behaviour-preserving. The
+# driver composes op(parent_text) on each beam member, dedups by text, and gates each variant with
+# line_neutral(ORIGINAL_base_fn, variant_text) (default on; --allow-line-shift to include the
+# non-line-neutral ops below for imm-exact leads). label carries the operator's category prefix for
+# provenance (type./commute./stmtswap./cond./ternary./rw.* ...).
+#
+# SAFE flag (lane1 guard; the driver reads getattr(op, "safe", True) and composes only SAFE ops by
+# default, surfacing UNSAFE ones only under --unsafe and never returning an unsafe-chain hit as the
+# answer). UNSAFE = can change behaviour, so only ever a LEAD: integer retype/cast that can truncate
+# (a mask/address above bit 31), STATIC-on-a-LOCAL (persists across calls / re-entrancy), an inserted
+# CpuPause/MemoryFence, moving a computation past code that could change its inputs (moveassign), a
+# second copy made through a truncating cast (splitvar), and re-reading memory that an intervening call
+# could have mutated (uncache). SAFE = behaviour-preserving refactors. NOTE: STATIC<->EXTERNAL on a
+# whole FUNCTION is SAFE (same function, only emission/inlining) -- distinct from unsafe static-on-local;
+# that operator is a TODO (needs the signature, not just the body).
+def _op_from_sub(mut, safe=True):
+    """Wrap a (tag, find, replace) substring generator as a full-text operator."""
+    def op(fn):
+        for tag, find, repl in mut(fn):
+            if find in fn:
+                t = fn.replace(find, repl, 1)
+                if t != fn:
+                    yield (tag, t)
+    op.__name__ = mut.__name__
+    op.safe = safe
+    return op
+
+
+def _op_from_whole(mut, safe=True):
+    """Wrap a (tag, text, None) whole-text generator as a full-text operator."""
+    def op(fn):
+        for tag, text, _ in mut(fn):
+            if text and text != fn:
+                yield (tag, text)
+    op.__name__ = mut.__name__
+    op.safe = safe
+    return op
+
+
 
 
 # ---------------------------------------------------------------- whole-text mutations (not composed)
@@ -560,6 +774,34 @@ def mut_cpupause(fn):
         for m in _LOOP.finditer(fn):
             ins = m.group(0) + m.group("indent") + "  " + call + "\n"
             yield (f"loop.{call.split()[0].lower()}.{m.start()}", m.group(0), ins)
+
+
+# Line-neutral operators (safe for the default beam) and the non-line-neutral ones (reached only under
+# --allow-line-shift; the driver's line_neutral(ORIGINAL_base_fn, variant) gate drops them otherwise).
+# Each label carries a category prefix for provenance/weighting: type. ptype. castparam. declswap.
+# static. unstatic. cond. assert. eqsucc. deadinit. commute. stmtswap. moveassign. uncache.
+# assertcollapse. assertexpand. while. rw.<swap|unelse|elseify|invert> | split. combine. cacheptr.
+# splitvar. ternary. dbgargs. loop.<cpupause|memoryfence>.
+mut_earlyreturn.safe = True       # if/else <-> early-return/goto/invert: behaviour-preserving
+LINE_NEUTRAL_OPS = [
+    _op_from_sub(mut_types, safe=False), _op_from_sub(mut_declorder), _op_from_sub(mut_static, safe=False),
+    _op_from_sub(mut_condorder), _op_from_sub(mut_assert), _op_from_sub(mut_eqsucc),
+    _op_from_sub(mut_deadstore),
+    _op_from_whole(mut_ptypes, safe=False), _op_from_whole(mut_loopform),
+    _op_from_whole(mut_uncache, safe=False),
+    _op_from_whole(mut_assertblock), _op_from_whole(mut_moveassign, safe=False),
+    _op_from_whole(mut_castparam, safe=False),
+    _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap), _op_from_whole(mut_debugargs),
+    mut_earlyreturn,          # already yields (label, text)
+]
+LINE_SHIFTING_OPS = [
+    _op_from_whole(mut_initassign), _op_from_whole(mut_cachedptr),
+    _op_from_whole(mut_splitvar, safe=False),
+    _op_from_whole(mut_ternary), _op_from_sub(mut_cpupause, safe=False),
+]
+# The beam driver (tools/varbeam.py) imports OPERATORS and gates every variant with line_neutral();
+# the split above is advisory (which ops CAN shift lines), not a hard partition.
+OPERATORS = LINE_NEUTRAL_OPS + LINE_SHIFTING_OPS
 
 
 # ---------------------------------------------------------------------------------- orchestration
