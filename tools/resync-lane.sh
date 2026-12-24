@@ -5,7 +5,7 @@
 # Re-sync a lane workspace to the live goog-repro tip and confirm it matches the
 # integrator's main checkout. Does, in one go:
 #   1. reset the lane's edk2 worktree branch to the live goog-repro tip (from main);
-#   2. copy tools/ and the Makefile from the main checkout (read-only source);
+#   2. copy tools/, patches/ and the Makefile from the main checkout (read-only source);
 #   3. delete the generated Conf/{tools_def,build_rule,target}.txt so edksetup
 #      regenerates them from the current templates (fixes stale RC=llvm-rc etc.);
 #   4. clean build (genmake + compile from scratch);
@@ -59,7 +59,9 @@ echo "resync-lane: $BRANCH reset to goog-repro tip ${TIP:0:10}"
 # --- 2. copy tools/ and the Makefile from main (never the other way) ---------
 cp -a "$MAIN/tools/." "$LANE/tools/"
 cp -a "$MAIN/Makefile" "$LANE/Makefile"
-echo "resync-lane: tools/ and Makefile synced from main"
+# Build-time dependency patches (B100): `make build` applies patches/*/*.patch, so lanes need them too.
+if [ -d "$MAIN/patches" ]; then mkdir -p "$LANE/patches" && cp -a "$MAIN/patches/." "$LANE/patches/"; fi
+echo "resync-lane: tools/, patches/ and Makefile synced from main"
 
 # --- 3. drop generated Conf files so edksetup regenerates them ---------------
 for f in tools_def.txt build_rule.txt target.txt; do
