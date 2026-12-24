@@ -105,7 +105,11 @@ def is_line_neutral(orig_fn, variant_fn):
 
 # ---------------------------------------------------------------- compile + score
 def score_dir(mod, func, d, runname, snap, tr):
-    """Compile every *.c in d via variants.run; return {tag: rowdict}."""
+    """Compile every *.c in d via variants.run; return {tag: rowdict}.
+
+    rowdict carries byte SIZE too: `size` (the variant function's byte length) and `dsize`
+    (size - target size). A variant at dsize==0 sits at the target's exact size and so stops the
+    downstream byte cascade even when its bytes still differ -- see rank_key / the size objective."""
     args = types.SimpleNamespace(module=mod, function=func, variants=d, run=runname,
                                  snap=snap, target_range=tr, recapture=False, show=0)
     V.run(args)
@@ -115,14 +119,27 @@ def score_dir(mod, func, d, runname, snap, tr):
         return rows
     for line in open(report):
         p = line.split()
-        if len(p) >= 8 and p[1] in ("YES", "no") and p[2] in ("YES", "no"):
+        if len(p) >= 10 and p[1] in ("YES", "no") and p[2] in ("YES", "no"):
             rows[p[0]] = {"tag": p[0], "bytes": p[1] == "YES", "insn": p[2] == "YES",
-                          "imm": p[3] == "YES", "sim": float(p[4]), "dins": int(p[7])}
+                          "imm": p[3] == "YES", "sim": float(p[4]), "dins": int(p[7]),
+                          "size": int(p[8]), "dsize": int(p[9])}
+        elif len(p) >= 8 and p[1] in ("YES", "no") and p[2] in ("YES", "no"):
+            # older variants.py report with no nbytes/dsize columns
+            rows[p[0]] = {"tag": p[0], "bytes": p[1] == "YES", "insn": p[2] == "YES",
+                          "imm": p[3] == "YES", "sim": float(p[4]), "dins": int(p[7]),
+                          "size": None, "dsize": None}
     return rows
 
 
 def rank_key(r):
-    return (not r["bytes"], not r["insn"], not r["imm"], r["dins"], -r["sim"])
+    """Size objective (lane1): bytes-exact first, then exact SIZE (|dsize|==0 stops the cascade),
+    then d-ins, then the masked insn/imm/similarity tie-breaks. dsize unknown sorts last."""
+    dsize = abs(r["dsize"]) if r.get("dsize") is not None else 1 << 30
+    return (not r["bytes"], dsize, r["dins"], not r["insn"], not r["imm"], -r["sim"])
+
+
+def is_size_exact(r):
+    return r.get("dsize") == 0
 
 
 def write_variants(d, items):
@@ -155,6 +172,7 @@ def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow
     beam = [base_member]
     seen = {orig_fn}
     best = None
+    announced_size_exact = False
 
     for gen in range(1, gens + 1):
         cand = {}        # safe_tag -> full file text to compile
@@ -210,12 +228,23 @@ def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow
             h = min(unsafe_hits, key=lambda gm: rank_key(gm["row"]))
             print(f"\n# bytes-exact via an UNSAFE operator chain ({h['label']}) -- a LEAD, NOT a fix "
                   f"(behaviour changes). Continuing the safe search.")
+        # SIZE-EXACT (bytes still differ) SAFE variants: not a full fix, but a commit candidate -- at
+        # the target's size they stop the downstream cascade. Announce once; keep searching for bytes.
+        if not announced_size_exact:
+            size_hits = [gm for gm in gen_members if is_size_exact(gm["row"]) and not gm["unsafe"]
+                         and not gm["row"]["bytes"]]
+            if size_hits:
+                sh = min(size_hits, key=lambda gm: rank_key(gm["row"]))
+                print(f"# SIZE-EXACT (SAFE, bytes still differ): {sh['label']}  d-ins {sh['row']['dins']} "
+                      f"-- a COMMIT CANDIDATE (stops the cascade). Continuing the search for bytes-exact.")
+                announced_size_exact = True
         # new beam = top-K across current beam (scored) + this gen's members
         pool = [gm for gm in beam if gm["row"] is not None] + gen_members
         pool.sort(key=lambda gm: rank_key(gm["row"]))
         beam = pool[:beam_k]
         gbest = beam[0]
-        print(f"# gen {gen} best: {gbest['label']}  d-ins {gbest['row']['dins']}  sim {gbest['row']['sim']:.3f}")
+        print(f"# gen {gen} best: {gbest['label']}  d-ins {gbest['row']['dins']}  "
+              f"dsize {gbest['row'].get('dsize')}  sim {gbest['row']['sim']:.3f}")
         if best is not None and rank_key(gbest["row"]) >= rank_key(best["row"]):
             print(f"# gen {gen}: no improvement over previous best; stopping.")
             best = gbest
@@ -266,14 +295,21 @@ def main():
         return 1
     r = best["row"]
     print(f"\n# BEST: {best['label']}  bytes={r['bytes']} insn={r['insn']} imm={r['imm']} "
-          f"d-ins={r['dins']} sim={r['sim']:.3f}{'  [UNSAFE CHAIN]' if best.get('unsafe') else ''}")
+          f"d-ins={r['dins']} dsize={r.get('dsize')} sim={r['sim']:.3f}"
+          f"{'  [UNSAFE CHAIN]' if best.get('unsafe') else ''}")
     if best.get("unsafe"):
         print("# UNSAFE operator in the chain (e.g. static-local / int-retype / inserted pause) -- this "
               "is a LEAD about the IR, NOT a behaviour-preserving fix. Do NOT apply as-is.")
     elif r["bytes"]:
         print("# BYTES-EXACT -- verify with a full build + all-consumer exact-set check before committing.")
+    elif is_size_exact(r):
+        print("# SIZE-EXACT (bytes still differ) -- a COMMIT CANDIDATE: at the target's exact size it "
+              "stops the downstream byte cascade. SAFE + line-neutral (this chain is); full-build-verify "
+              "the all-consumer exact-set before committing.")
     elif r["imm"]:
         print("# IMM-exact (masked) -- a layout/__LINE__ lead; confirm against the image.")
+    elif r.get("dsize") is not None:
+        print(f"# closest size delta {r['dsize']:+d} bytes (target cascade shrinks as |dsize| -> 0).")
     if best["label"] != "orig":
         try:
             diff = VS.source_diff(orig_fn, best["text"], best["label"]) if hasattr(VS, "source_diff") else None

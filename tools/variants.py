@@ -351,20 +351,26 @@ def capture(mod, func, snap, target_range=None):
         raise SystemExit(f"command uses {lto}: object bytes are not final; LTO replay not implemented")
     # Staleness guard: the #1 cause of a spurious GATE FAILED is a STALE object -- a source edited +
     # built then reverted (git checkout) without a rebuild, or an INF change AutoGen did not
-    # invalidate. The GATE then compares clean source against the stale object. Refuse if the object
-    # is older than its source or the linked .efi so no one sweeps against a wrong baseline.
+    # invalidate. The GATE then compares clean source against the stale object. The object must be
+    # NEWER than its inputs (source, AutoGen.h) and the snapshot .efi must be NEWER than the object
+    # (a partial obj rebuild without a relink leaves the GATE comparing a fresh obj to stale .efi
+    # bytes). NB: a healthy `make build` links+copies the .efi AFTER the obj, so obj<efi is the
+    # normal case -- it is efi<obj that signals a skipped relink, not the reverse.
     oh = matches[0]
     om = os.path.getmtime(oh)
     stale = []
     sh = ws_to_host(src)
+    autogen = ws_to_host(os.path.join(mbuild, "DEBUG", "AutoGen.h"))
     if os.path.exists(sh) and om < os.path.getmtime(sh):
-        stale.append(f"its source ({os.path.basename(src)})")
-    if os.path.exists(efi) and om < os.path.getmtime(efi):
-        stale.append(f"the linked {mod}.efi")
+        stale.append(f"older than its source ({os.path.basename(src)})")
+    if os.path.exists(autogen) and om < os.path.getmtime(autogen):
+        stale.append("older than its AutoGen.h (an INF/build-config change was not rebuilt)")
+    if os.path.exists(efi) and os.path.getmtime(efi) < om:
+        stale.append(f"newer than the snapshot {mod}.efi (the image was not relinked after this obj)")
     if stale:
         raise SystemExit(
-            f"[capture] REFUSING: {os.path.basename(obj)} is older than {' and '.join(stale)} -- the "
-            f"object is STALE, so the GATE would fail spuriously and every d-ins would be meaningless. "
+            f"[capture] REFUSING: {os.path.basename(obj)} is {'; '.join(stale)} -- the object is STALE, "
+            f"so the GATE would fail spuriously and every d-ins would be meaningless. "
             f"Rebuild first (`make build`), and after ANY library/INF change also wipe edk2/Build/OvmfX64 "
             f"first (AutoGen does not invalidate on INF edits), then re-run.")
     os.makedirs(cdir, exist_ok=True)
@@ -529,6 +535,7 @@ def run(args):
             "imm": t_i == v_i,
             "sim": sm.ratio(),
             "n": len(v_n),
+            "size": len(body),
             "frame": frame(v_n),
             "ndiff": sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in sm.get_opcodes() if tag != "equal"),
         }
@@ -537,16 +544,21 @@ def run(args):
         rows.append((name, st, ""))
 
     ok = [r for r in rows if r[1]]
-    ok.sort(key=lambda r: (not r[1]["bytes"], not r[1]["insn"], not r[1]["imm"], -r[1]["sim"]))
+    # size objective (lane1): a variant at the target's exact SIZE stops the downstream cascade even
+    # when its bytes still differ, so rank bytes-exact first, then |size delta|==0, then d-ins.
+    ok.sort(key=lambda r: (not r[1]["bytes"], abs(r[1]["size"] - len(tgt_bytes)), r[1]["ndiff"],
+                           not r[1]["insn"], not r[1]["imm"], -r[1]["sim"]))
     hdr = (f"{args.module}.{func}: target {ts:#x}-{te:#x} ({len(t_n)} insns, frame {frame(t_n)}, "
            f"{len(tgt_bytes)} bytes)  run {os.path.relpath(rdir, ROOT)}")
     lines = [hdr] + report
     if gate_ok is False:
         lines.append("!!! GATE FAILED: the harness does not reproduce our build; rankings are not trustworthy !!!")
-    lines.append(f"{'variant':32} {'bytes':5} {'insn':4} {'imm':4} {'sim':>6} {'insns':>5} {'frame':>6} {'d-ins':>5}")
+    lines.append(f"{'variant':32} {'bytes':5} {'insn':4} {'imm':4} {'sim':>6} {'insns':>5} {'frame':>6} "
+                 f"{'d-ins':>5} {'nbytes':>6} {'dsize':>6}")
     for name, st, _ in ok:
         lines.append(f"{name:32} {'YES' if st['bytes'] else 'no':5} {'YES' if st['insn'] else 'no':4} "
-                     f"{'YES' if st['imm'] else 'no':4} {st['sim']:6.3f} {st['n']:5} {st['frame']:>6} {st['ndiff']:5}")
+                     f"{'YES' if st['imm'] else 'no':4} {st['sim']:6.3f} {st['n']:5} {st['frame']:>6} "
+                     f"{st['ndiff']:5} {st['size']:>6} {st['size'] - len(tgt_bytes):>+6}")
     for name, _st, err in rows:
         if err:
             lines.append(f"{name:32} {err}")
