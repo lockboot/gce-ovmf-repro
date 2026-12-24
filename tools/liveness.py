@@ -235,14 +235,22 @@ def main():
         if onlyb: line+=f"  OURS-EXTRA={sorted(onlyb)}"
         if onlyt: line+=f"  IMAGE-EXTRA={sorted(onlyt)}"
         print(line)
-        # DWARF: for OURS-EXTRA regs, find def (last write before call) and next use after call
+        # DWARF: for OURS-EXTRA regs, find def (last write before call) and next use after call.
+        # NB: this is a straight-line (fall-through) scan, not a full CFG walk, so it must stop at
+        # any block terminator (ret/jmp/hlt/ud2): control cannot fall through one. Without this it
+        # mis-reports epilogue `popq` restores as defs (phantom "def -> use-after@?").
+        def _term(j):
+            mn=b[j][1]
+            return mn in ("ret","retq","hlt","ud2") or mn in ("jmp","jmpq") or mn.startswith("jmp")
         for reg in sorted(onlyb):
             dpos=None
-            for j in range(bc[k],-1,-1):
+            for j in range(bc[k]-1,-1,-1):   # exclude the call itself; stop before a terminator
+                if _term(j): break
                 _,w=rw(b[j][1],split_ops(b[j][2]))
                 if reg in w: dpos=b[j][0]; break
             upos=None
             for j in range(bc[k]+1,len(b)):
+                if _term(j): break
                 rr,_=rw(b[j][1],split_ops(b[j][2]))
                 if reg in rr: upos=b[j][0]; break
             dl=dw.get(dpos,"?") if dpos is not None else "?"
