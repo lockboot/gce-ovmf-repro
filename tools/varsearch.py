@@ -380,6 +380,30 @@ def mut_cachedptr(fn):
         yield (f"cacheptr.{name}", "\n".join(lines), None)
 
 
+_IF_ASSERT_FALSE = re.compile(
+    r"(?P<indent>[ \t]*)if \((?P<cond>[^{;]+?)\)\s*\{[ \t]*\n[ \t]*ASSERT \(FALSE\);[ \t]*\n[ \t]*\}",
+    re.M)
+_ASSERT_ONE = re.compile(r"(?P<indent>[ \t]*)ASSERT \((?P<expr>[^;]+?)\);[ \t]*$", re.M)
+
+
+def mut_assertblock(fn):
+    """if (COND) { ASSERT (FALSE); } <-> ASSERT (!(COND));  Collapse is LINE-NEUTRAL (the one-line
+    ASSERT is padded with the blank lines the block used, so an inlined callee's line count -- and the
+    measuring caller's __LINE__ -- is unchanged). Expand adds two lines, so it shows as imm-exact (the
+    only difference is a shifted __LINE__) rather than bytes-exact; that still tells you the form."""
+    for m in _IF_ASSERT_FALSE.finditer(fn):
+        pad = "\n" * m.group(0).count("\n")
+        repl = f"{m.group('indent')}ASSERT (!({m.group('cond').strip()}));" + pad
+        yield (f"assertcollapse.{m.start()}", fn[:m.start()] + repl + fn[m.end():], None)
+    for m in _ASSERT_ONE.finditer(fn):
+        expr = m.group("expr").strip()
+        if expr in ("FALSE", "TRUE"):
+            continue
+        ind = m.group("indent")
+        repl = f"{ind}if (!({expr})) {{\n{ind}  ASSERT (FALSE);\n{ind}}}"
+        yield (f"assertexpand.{m.start()}", fn[:m.start()] + repl + fn[m.end():], None)
+
+
 def mut_uncache(fn):
     """Inverse of cachedptr: a local that is assigned a struct-field expression once and then read is
     a cached copy; replace its reads with the field access itself and drop the copy, so the field is
@@ -410,8 +434,8 @@ def mut_uncache(fn):
 
 
 # whole-text single mutators (yield (tag, text, None)); not composed into pairs
-WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign,
-                   "loopform": mut_loopform, "cachedptr": mut_cachedptr, "uncache": mut_uncache}
+WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign, "loopform": mut_loopform,
+                   "cachedptr": mut_cachedptr, "uncache": mut_uncache, "assertblock": mut_assertblock}
 
 
 # ---------------------------------------------------------------- whole-text mutations (not composed)
@@ -521,7 +545,8 @@ def main():
     ap.add_argument("--snap", default=V.SNAP)
     ap.add_argument("--target-range", default=None)
     ap.add_argument("--rules", default="types,ptypes,declorder,static,condorder,assert,eqsucc,"
-                                       "earlyreturn,cpupause,initassign,loopform,cachedptr,uncache")
+                                       "earlyreturn,cpupause,initassign,loopform,cachedptr,uncache,"
+                                       "assertblock")
     ap.add_argument("--top", type=int, default=6, help="best singles to pair")
     ap.add_argument("--max-pairs", type=int, default=60)
     ap.add_argument("--singles-only", action="store_true")
@@ -570,10 +595,14 @@ def main():
     best = rows[0] if rows else None
     print(f"\n# SINGLES best: {best['tag'] if best else '-'} "
           f"(d-ins {best['dins'] if best else '-'}, sim {best['sim'] if best else '-'})")
-    if best and best["tag"].startswith(("type.", "ptype.")) and not best["bytes"]:
-        print("#   NOTE: a type hit is a lead to EXPLAIN, not a fix to apply blindly -- a narrowing "
-              "can lower d-ins yet be semantically wrong (e.g. truncating an address/encryption mask). "
-              "Reproduce the image's intent at the use site; verify semantics before committing.")
+    if best and not best["bytes"] and best["tag"].startswith(("type.", "ptype.", "loop.", "cacheptr.")):
+        print("#   NOTE: a NON-bytes-exact 'improvement' is a HYPOTHESIS to verify against the image, "
+              "not a fix. A type narrowing can be semantically wrong (truncating an address/encryption "
+              "mask); an inserted CpuPause/MemoryFence or a cache often just perturbs register "
+              "allocation and lowers d-ins by coincidence (verified real on PvUefiGetVariable, FALSE on "
+              "CoreLoadPeImage's pause: the image had no `pause` and the same call count). Only a "
+              "bytes-exact hit is self-justifying; otherwise confirm the image actually has that "
+              "instruction/type at that site before acting.")
     hit = next((r for r in rows if r["bytes"]), None)
     if hit:
         print(f"\n*** BYTES-EXACT HIT (single): {hit['tag']} ***")
