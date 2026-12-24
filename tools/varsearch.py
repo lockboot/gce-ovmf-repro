@@ -238,8 +238,123 @@ SUBSTRING_RULES = {
     "types": mut_types, "declorder": mut_declorder, "static": mut_static,
     "condorder": mut_condorder, "assert": mut_assert, "eqsucc": mut_eqsucc,
 }
-# whole-text single mutators (yield (tag, text) or (tag, text, None)); not composed into pairs
-WHOLETEXT_RULES = {"ptypes": mut_ptypes}
+_INIT_DECL = re.compile(r"^(?P<indent>\s+)(?P<decl>[A-Za-z_][A-Za-z0-9_ ]*?\s+\*?(?P<name>[A-Za-z_]\w*))"
+                        r"\s*=\s*(?P<expr>[^;]+);\s*$")
+
+
+def _decl_block_end_line(fn):
+    dls = decl_lines(fn)
+    return (dls[-1][0] + 1) if dls else None
+
+
+def mut_initassign(fn):
+    """TYPE Name = Expr;  <->  TYPE Name;  with  Name = Expr;  as the first body statement.
+    NOT line-neutral in the split direction (the image sometimes initialises at declaration, sometimes
+    assigns at the top of the body: KvmDetect's two-initialiser case)."""
+    lines = fn.split("\n")
+    end = _decl_block_end_line(fn)
+    if end is None:
+        return
+    # SPLIT: an initialised declaration -> bare declaration + assignment at the top of the body
+    for i, m in decl_lines(fn):
+        im = _INIT_DECL.match(lines[i])
+        if not im:
+            continue
+        out = lines[:]
+        out[i] = f"{im.group('indent')}{im.group('decl')};"
+        indent = re.match(r"\s*", lines[end]).group(0) if end < len(lines) else im.group("indent")
+        out.insert(end, f"{indent}{im.group('name')} = {im.group('expr').strip()};")
+        yield (f"split.{im.group('name')}", "\n".join(out), None)
+    # COMBINE: bare declaration + an assignment among the first contiguous straight-line body
+    # statements (stop at the first control-flow keyword or brace, so we never pull from inside a
+    # loop/if) -> initialised declaration.
+    base_indent = re.match(r"\s*", lines[end]).group(0) if end and end < len(lines) else None
+    straight = []
+    if end is not None:
+        for j in range(end, len(lines)):
+            s = lines[j]
+            if not s.strip():
+                continue
+            if re.match(r"\s*(if|for|while|do|switch|return|goto)\b", s) or "{" in s or "}" in s:
+                break
+            if not re.match(rf"^{re.escape(base_indent)}\S", s):   # deeper indent => nested
+                break
+            straight.append(j)
+    for i, m in decl_lines(fn):
+        name = m.group("name")
+        if "=" in lines[i] or not lines[i].rstrip().endswith(";"):
+            continue
+        for j in straight:
+            am = re.match(rf"^\s*{re.escape(name)}\s*=\s*([^;]+);\s*$", lines[j])
+            if am:
+                out = lines[:]
+                out[i] = lines[i].rstrip()[:-1] + f" = {am.group(1).strip()};"
+                del out[j]
+                yield (f"combine.{name}", "\n".join(out), None)
+                break
+
+
+def mut_loopform(fn):
+    """for (INIT; COND; INC) { BODY } <-> INIT; while (COND) { BODY INC; }  (simple loops only:
+    no comma operators, no continue/break that would skip INC)."""
+    for m in re.finditer(r"(?P<indent>[ \t]*)for \((?P<init>[^;]*);(?P<cond>[^;]*);(?P<inc>[^)]*)\)\s*\{",
+                         fn):
+        ind = m.group("indent")
+        init, cond, inc = (m.group(k).strip() for k in ("init", "cond", "inc"))
+        if "," in init or "," in inc or not inc:
+            continue
+        # find matching close brace of the for body
+        bo = fn.index("{", m.start())
+        depth, close = 0, None
+        for k in range(bo, len(fn)):
+            if fn[k] == "{":
+                depth += 1
+            elif fn[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    close = k
+                    break
+        if close is None:
+            continue
+        body = fn[bo + 1:close]
+        if "continue" in body or "break" in body:
+            continue
+        initline = f"{ind}{init};\n" if init else ""
+        whilehdr = f"{ind}while ({cond}) {{"
+        newbody = body.rstrip("\n ") + f"\n{ind}  {inc};\n{ind}"
+        new = fn[:m.start()] + initline + whilehdr + newbody + fn[close:]
+        yield (f"while.{m.start()}", new, None)
+
+
+def mut_cachedptr(fn):
+    """Cache a repeated array base in a local pointer (the PvUefiPortIOCall shape: the image hoists a
+    rip-relative table base into a register and indexes off it). For each identifier subscripted >=2x,
+    emit a variant that declares  __typeof__(&IDENT[0]) CachedIDENT;  assigns it IDENT at the top of
+    the body, and rewrites IDENT[...] to CachedIDENT[...]. NOT line-neutral (+2 lines)."""
+    b, _ = func_body_region(fn)
+    bases = {}
+    for m in re.finditer(r"(?<![\w.])(?P<id>[A-Za-z_]\w*)\s*\[", fn[b:]):
+        bases[m.group("id")] = bases.get(m.group("id"), 0) + 1
+    for name, n in sorted(bases.items(), key=lambda kv: -kv[1]):
+        if n < 2:
+            continue
+        # only cache a base that is never written in the function (a global / stable-from-entry
+        # value); caching a local that is set mid-body would read it uninitialised at the top.
+        if re.search(rf"(?<![\w.]){re.escape(name)}\s*(?:=[^=]|\+\+|--|\+=|-=)", fn[b:]):
+            continue
+        cache = f"Cached{name}"
+        newbody = re.sub(rf"(?<![\w.]){re.escape(name)}\s*\[", f"{cache}[", fn[b:])
+        lines = (fn[:b] + newbody).split("\n")
+        e = _decl_block_end_line(fn) or (fn[:b].count("\n") + 1)
+        indent = re.match(r"\s*", lines[e]).group(0) if e < len(lines) else "  "
+        lines.insert(e, f"{indent}{cache} = {name};")
+        lines.insert(e, f"{indent}__typeof__(&{name}[0]) {cache};")
+        yield (f"cacheptr.{name}", "\n".join(lines), None)
+
+
+# whole-text single mutators (yield (tag, text, None)); not composed into pairs
+WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign,
+                   "loopform": mut_loopform, "cachedptr": mut_cachedptr}
 
 
 # ---------------------------------------------------------------- whole-text mutations (not composed)
@@ -328,13 +443,28 @@ def run_dir(mod, fn, d, runname, snap, target_range):
     return rows
 
 
+def _callgraph_range(mod, func, built_size):
+    """Run fnbound --callgraph to locate a mis-paired function; return (entry, entry+built_size)."""
+    import subprocess
+    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "fnbound.py"), mod, "--callgraph", func],
+                       capture_output=True, text=True, cwd=V.ROOT)
+    m = re.search(r"CONFIRMED target address:\s*(0x[0-9a-f]+)", r.stdout)
+    if not m:
+        print(f"# fnbound --callgraph could not confirm {func}; pass --target-range manually",
+              file=sys.stderr)
+        return None
+    entry = int(m.group(1), 16)
+    return (entry, entry + built_size)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("module")
     ap.add_argument("function")
     ap.add_argument("--snap", default=V.SNAP)
     ap.add_argument("--target-range", default=None)
-    ap.add_argument("--rules", default="types,ptypes,declorder,static,condorder,assert,eqsucc,earlyreturn,cpupause")
+    ap.add_argument("--rules", default="types,ptypes,declorder,static,condorder,assert,eqsucc,"
+                                       "earlyreturn,cpupause,initassign,loopform,cachedptr")
     ap.add_argument("--top", type=int, default=6, help="best singles to pair")
     ap.add_argument("--max-pairs", type=int, default=60)
     ap.add_argument("--singles-only", action="store_true")
@@ -344,7 +474,17 @@ def main():
     tr = V.rng(args.target_range) if args.target_range else None
 
     # capture (via variants.load_ctx) and extract the function source
-    V.load_ctx(args.module, args.function, args.snap, tr, False)
+    meta = V.load_ctx(args.module, args.function, args.snap, tr, False)
+    # auto target-range fallback: if fnbyname's estimate is shorter than half our function, the
+    # function is mis-paired; ask fnbound --callgraph (lane4's locator) for the real entry.
+    if tr is None and meta.get("target_range") and meta.get("built_size"):
+        ts, te = meta["target_range"]
+        if (te - ts) * 2 < meta["built_size"]:
+            tr = _callgraph_range(args.module, args.function, meta["built_size"])
+            if tr:
+                print(f"# target-range auto-fallback: fnbyname estimate {te - ts:#x} < half of our "
+                      f"{meta['built_size']:#x}; fnbound --callgraph -> {tr[0]:#x}-{tr[1]:#x}")
+                meta = V.load_ctx(args.module, args.function, args.snap, tr, True)
     cdir = V.ctx_dir(args.module, args.function)
     base = open(os.path.join(cdir, "source.c"), newline="").read().replace("\r\n", "\n")
     s, e = V.function_span(base, args.function)
