@@ -6,20 +6,20 @@
 #   remaining   a known piece of Google behaviour in it has no source yet
 # Maintained by the integrator.
 
-BdsDxe                  source      G24 revs 1-6, G38 (FallbackEmulationLib behaviour confirmed against the image HLIL), G39, G94, G37 rev 5; residue BmBoot.c layout (lane4), BdsPlatform.c NvVars dead-code lines (lane3), register allocation, library order, PvUefiLib bytes
+BdsDxe                  source      G24 revs 1-6, G38 (FallbackEmulationLib behaviour confirmed against the image HLIL), G39, G94, G37 rev 5; residue BmBoot.c layout (lane4), BdsPlatform.c NvVars dead-code lines (lane3), register-choice differences (source/IR, open), library order, PvUefiLib bytes
 DxeCore                 source      G43 module-load reporting
-PlatformPei             source      G40 revs 1-4, G48 revs 1-2, G54 rev 2 (2 TiB unaccepted-memory split); residue PlatformInitLib IntelTdx.c +32 code-free lines (G54 rev 3), IntelTdxInitialize Status naming and assert gating (G40 rev 5), PvUefiLib bytes (lane4), G63 (MemDetect.c GCE DEBUGs); residue MemDetect.c layout (lane4), PlatformAddressWidthInitialization register allocation, PvUefiLib bytes, G65 (no dynamic MMIO window, as in the image)
+PlatformPei             source      G40 revs 1-4, G48 revs 1-2, G54 rev 2 (2 TiB unaccepted-memory split); residue PlatformInitLib IntelTdx.c +32 code-free lines (G54 rev 3), IntelTdxInitialize Status naming and assert gating (G40 rev 5), PvUefiLib bytes (lane4), G63 (MemDetect.c GCE DEBUGs); residue MemDetect.c layout (lane4), PlatformAddressWidthInitialization register-choice differences (source/IR, open), PvUefiLib bytes, G65 (no dynamic MMIO window, as in the image)
 PvUefiPei               source      G22; PvUefiLib variable functions all present (the +113 PEI GetVariable gap was a gapaudit window merging GetVariable 0x89cb7d-0x89cd58 with GetNextVariableName; lane5); residue GetVariable/GetNextVariableName null-check form, PvUefiCall +21 (GONE_VIRTUAL, 4c), PvUefiReadFeatures +4
-QemuFwCfgAcpiPlatform   source      G19 revs 3-7 (rev 7: out-of-line GetPciInfo with growing buffer, upstream rollback, Stage1/2 and DumpBytes as in the image); 48064 vs 48000; residue register allocation/block placement (gapaudit net -16, closure 0); Size < 0x21 check meaning undecoded
+QemuFwCfgAcpiPlatform   source      G19 revs 3-7 (rev 7: out-of-line GetPciInfo with growing buffer, upstream rollback, Stage1/2 and DumpBytes as in the image); 48064 vs 48000; residue register-choice differences (source/IR, open)/block placement (gapaudit net -16, closure 0); Size < 0x21 check meaning undecoded
 SecurityStubDxe         source      B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
-Tcg2Pei                 source      G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate regalloc
-TdxDxe                  source      G16 revs 1-5, U19/U20; 64 B short; residue TdxDxeEntryPoint register allocation and stack colouring (image spills Features0; every slot maps to an existing local; lane4)
+Tcg2Pei                 source      G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate reg-choice (source/IR, open)
+TdxDxe                  source      G16 revs 1-5, U19/U20; 64 B short; residue TdxDxeEntryPoint register-choice differences (source/IR, open) and stack colouring (image spills Features0; every slot maps to an existing local; lane4)
 UiApp                   source      no Google change of its own
 Tcg2Dxe                 source      U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
 PlatformDxe             source      G32; own functions exact
 PvUefiRuntimeDxe        source      G23 (thunk, Initialize order, runtime protocol with state machine and Commit gate, shared-mem base 0, EFIAPI helpers); the export path is inert in the image too (no writer of the count); residue: state kept as one struct in the image (.bss order, Export not constant-folded), layout (lane5)
 
 
-AmdSevDxe               source      G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
+AmdSevDxe               source      G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register-choice differences (source/IR, open), PvUefiLib bytes
 SecMain                 source      U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
 IoMmuDxe                source      SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes

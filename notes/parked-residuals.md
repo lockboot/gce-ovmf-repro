@@ -6,9 +6,10 @@ Snapshot: tip at generation, gate {IDENTICAL 90, DIFF 18, REBASED 11}; 846184 di
 target). For whoever picks these up next (incl. a compiler-version sweep).
 
 Classification legend:
-- **regalloc** = register colouring / rematerialisation (which value lands in which CSR; constant
-  rematerialise-vs-pin). Deterministic greedy-allocator output on identical IR; no clean C lever.
-- **stack-colour** = frame size / spill-slot assignment differs (downstream of regalloc pressure).
+- **reg-choice (source/IR, open)** = register colouring / rematerialisation differs (which value lands in which CSR;
+  constant rematerialise-vs-pin). The allocator is deterministic and the compiler is the target's own, so the IR
+  differs somewhere: a source/IR difference not yet found (parameter types, operand origin, statement shape).
+- **stack-colour** = frame size / spill-slot assignment differs (same: an IR difference upstream, e.g. live ranges).
 - **LSR/loop** = loop-strength-reduction / idiom lowering (induction-variable form, peel, memset shape).
 - **block-order** = basic-block / branch ordering (shrink-wrap, branch-merge, cmov).
 - **layout** = byte-exact but for embedded `__LINE__` (DebugAssert/DEBUG) or block placement; fixable by
@@ -20,7 +21,7 @@ Tools: `irspike.sh <LIB> <OBJ> <FUNC>` (optimized IR + pre-greedy MIR + disasm);
 (per-fn similarity); `gapwalk.py` (inter-function gap/stub/padding); `funcorder.py` (link order);
 `calltargets.py` (hidden call-target id mismatches); HLIL exports under `hlil/` for source-open leads.
 
-NOTE: regalloc/stack-colour/LSR/block-order/string/data residuals are deferred to the compiler-version
+NOTE: reg-choice (source/IR, open)/stack-colour/LSR/block-order/string/data residuals are deferred to the compiler-version
 pass per the user (same clang snapshot already gives 90 byte-exact modules; these are its deterministic
 choices on IR that differs subtly or is identical). The genuinely actionable source-open leads are the
 BdsDxe FallbackEmulationLib/CSV set, GSetup AddBootOption, and parts of QemuFwCfgAcpiPlatform.
@@ -33,15 +34,15 @@ BdsDxe FallbackEmulationLib/CSV set, GSetup AddBootOption, and parts of QemuFwCf
 | BdsDxe | 128342 | 574/583 | source-open: FallbackEmulationLib CSV set (9 fns) |
 | DxeCore | 147906 | 658/659 | CoreLoadPeImage (source/HLIL) + PvUefi |
 | GSetup | 6781 | 107/107 | string: AddBootOption str2.2 fragment order |
-| IoMmuDxe | 14657 | 173/174 | SetMemorySharedOrPrivate (regalloc) |
+| IoMmuDxe | 14657 | 173/174 | SetMemorySharedOrPrivate (reg-choice (source/IR, open)) |
 | LegacyBiosDxe | 4903 | 203/203 | layout/__LINE__ (fn-exact) |
 | PlatformDxe | 20718 | 178/178 | string/data + PvUefi (fn-exact) |
-| PlatformPei | 38178 | 363/364 | SetMemorySharedOrPrivate (regalloc) + data |
+| PlatformPei | 38178 | 363/364 | SetMemorySharedOrPrivate (reg-choice (source/IR, open)) + data |
 | PvUefiPei | 17815 | 110/110 | PvUefi .bss/data layout (fn-exact) |
 | PvUefiRuntimeDxe | 16077 | 143/144 | PvUefiRuntimeRegister + .bss order |
 | QemuFwCfgAcpiPlatform | 21076 | 178/180 | InstallQemuFwCfgTables + ApplyPcdWindowOverrides |
 | SecMain | 12207 | 248/249 | SecMapApicBaseUnencrypted (SEC) + data |
-| SecurityStubDxe | 81827 | 300/305 | 5 fns (regalloc + crypt + Tcg2Measure*) |
+| SecurityStubDxe | 81827 | 300/305 | 5 fns (reg-choice (source/IR, open) + crypt + Tcg2Measure*) |
 | Tcg2Dxe | 85660 | 369/370 | ShouldProcessHashExtendEvent + PvUefi + layout |
 | Tcg2Pei | 73619 | 324/326 | BuildNonHostInfo + ShouldProcessHashExtendEvent |
 | TdTcg2Dxe | 0 | 178/178 | RESOLVED: IDENTICAL via G163 (one DEBUG string moved the content-sorted pool; the jump-table reading was wrong) |
@@ -57,7 +58,7 @@ GetFirmwareInfo) are ADDITIONAL per-position residuals tracked by lane5: they fu
 because an identical copy matches elsewhere, but differ at their correct link position -- included
 here because they are real reconstruction residuals even though they are not in the gate's 26.
 
-### regalloc / stack-colour (parked for compiler-version pass)
+### reg-choice (source/IR, open) / stack-colour (parked for compiler-version pass)
 - **SetMemorySharedOrPrivate** (~0.805) in IoMmuDxe, PlatformPei, SecurityStubDxe, TdxDxe -- one
   BaseMemEncryptTdxLib fn in 4 copies. 477 insns, frame 0x118, 8-CSR push all match; residual =
   args park to different CSRs (image Mode->esi/Cr3->rdi; ours Mode->edi/Cr3->rbx) + uniform +8 slot.
@@ -66,17 +67,17 @@ here because they are real reconstruction residuals even though they are not in 
 - **Tcg2MeasurePeImage** (0.399) + **Tcg2MeasureGptTable** (0.482) in SecurityStubDxe. Image frame
   0x48 vs ours 0x38; image pins EFI_UNSUPPORTED in CSR r12 (-> spills ImageAddress+ImageSize), ours
   rematerialises it (keeps ImageAddress in rbx, 1 spill). Same 8-CSR set, same +6 EFI_OUT_OF_RESOURCES
-  trick. Tried: `return Status;` liveness lever = no-op (constant-folds). Classification regalloc/
+  trick. Tried: `return Status;` liveness lever = no-op (constant-folds). Classification reg-choice (source/IR, open)/
   stack-colour. Tool irspike. Note work/build/notes/tcg2measurepeimage-frame.md, work/lane3/notes/
   tcg2measure-gpt-decode.md.
 - **TdxDxeEntryPoint** (0.855) in TdxDxe. G150/G154/G155 landed (VM_WR TdCallGce arg placement
   corrected by lane4; frame now 0xa8, 3 buffers on 0x78/0x48/0x88; d-ins 49->35). Residual = r14/r15
   regalloc. Classification stack-colour/regalloc. Note work/lane3/notes/tdxdxe-byte.md; lane4 G155.
-- **PvUefiCall** (regalloc) + **PvUefiPortIOCall**, **PvUefiGetVariable**, **PvUefiGetFirmwareInfo**
+- **PvUefiCall** (reg-choice (source/IR, open)) + **PvUefiPortIOCall**, **PvUefiGetVariable**, **PvUefiGetFirmwareInfo**
   (code-diff) in Tcg2Pei/Tcg2Dxe/others -- lane5 PvUefiLib. PortIOCall: image holds Size in a 4th
   CSR (r12/r14) + re-leas &mRequest per loop; ours hoists (3 CSR). GetVariable: image 3 separate
   test;je + shrink-wraps first; ours merges to sete/or, no shrink-wrap. Tried (lane5): inline-base,
-  pointer-walk, linkage changes -- all WORSE or no-op (clang CSEs at -Oz). Classification regalloc/
+  pointer-walk, linkage changes -- all WORSE or no-op (clang CSEs at -Oz). Classification reg-choice (source/IR, open)/
   block-order. Note work/lane5/notes/pvuefi-residue-parked.md.
 - **PvUefiRuntimeRegister** (0.863) in PvUefiRuntimeDxe -- lane5. Residual tied to the PvUefiRuntime
   .bss absolute layout (image packs mixed-size globals contiguous; our -fdata-sections groups by
@@ -121,7 +122,7 @@ here because they are real reconstruction residuals even though they are not in 
 - **UiApp** (-64, ndiff shift): .text->.rodata boundary alignment (image pads 12 cc bytes to align
   mHexStr to 0x25600 / 256; ours 16-aligned at 0x255f0) + GUID/Protocol/PCD inter-object gaps (~+42).
   NOT the SPrintMarker table (identical 59 entries). Confirmed (lane3) not a per-module BasePrintLib/
-  PCD effect; linker layout wall, no source handle. PvUefiTdxEnabled placement was fixed (separate
+  PCD effect; linker layout, source/INF handle not yet found. PvUefiTdxEnabled placement was fixed (separate
   early-object lands it at image 0x6d1c, no regression) but is NOT the -64. Note work/build/notes/
   uiapp-minus64-gapwalk.md.
 - **TdTcg2Dxe** (2159, strong partial): SPrintMarker format jump table ours 8 / image 5 entries
