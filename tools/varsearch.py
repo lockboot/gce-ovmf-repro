@@ -255,6 +255,30 @@ def mut_deadstore(fn):
             yield (f"deadinit.{m.group('name')}", line, im.group("decl").rstrip() + ";")
 
 
+def mut_castparam(fn):
+    """Narrow a by-value integer parameter to the type the body immediately CASTS it to: a param used
+    as (UINT32)Param (etc.) is really that narrower type, and typing the parameter so propagates to the
+    CALLER's register allocation (lane4: PvUefiStreamOut/In declared Count UINTN but do
+    Total = (UINT32)Count; typing the param UINT32 kept Size 32-bit in PvUefiPortIOCall and made it
+    byte-exact). Run on the callee (directly or via --source-func while measuring the caller). This is a
+    focused form of the `ptypes` rule - it tries only the cast-indicated type, not every int type."""
+    b, _ = func_body_region(fn)
+    sig = fn[:b]
+    popen = sig.index("(")
+    head, params = sig[:popen + 1], sig[popen + 1:]
+    body = fn[b:]
+    for m in _PARAM.finditer(params):
+        if "*" in m.group("pre") or m.group("type") not in INT_TYPES:
+            continue
+        cm = re.search(rf"\(\s*(?P<t>UINT32|UINTN|INT32|INTN|UINT64|INT64)\s*\)\s*{re.escape(m.group('name'))}\b",
+                       body)
+        if cm and cm.group("t") != m.group("type"):
+            seg = m.group(0)
+            new = seg.replace(m.group("type"), cm.group("t"), 1)
+            yield (f"castparam.{m.group('name')}.{cm.group('t')}",
+                   head + params.replace(seg, new, 1) + body, None)
+
+
 SUBSTRING_RULES = {
     "types": mut_types, "declorder": mut_declorder, "static": mut_static,
     "condorder": mut_condorder, "assert": mut_assert, "eqsucc": mut_eqsucc,
@@ -515,7 +539,7 @@ def mut_uncache(fn):
 # whole-text single mutators (yield (tag, text, None)); not composed into pairs
 WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign, "loopform": mut_loopform,
                    "cachedptr": mut_cachedptr, "uncache": mut_uncache, "assertblock": mut_assertblock,
-                   "moveassign": mut_moveassign, "splitvar": mut_splitvar}
+                   "moveassign": mut_moveassign, "splitvar": mut_splitvar, "castparam": mut_castparam}
 
 
 # ---------------------------------------------------------------- whole-text mutations (not composed)
@@ -626,7 +650,7 @@ def main():
     ap.add_argument("--target-range", default=None)
     ap.add_argument("--rules", default="types,ptypes,declorder,static,condorder,assert,eqsucc,"
                                        "earlyreturn,cpupause,initassign,loopform,cachedptr,uncache,"
-                                       "assertblock,deadstore,moveassign,splitvar")
+                                       "assertblock,deadstore,moveassign,splitvar,castparam")
     ap.add_argument("--top", type=int, default=6, help="best singles to pair")
     ap.add_argument("--max-pairs", type=int, default=60)
     ap.add_argument("--singles-only", action="store_true")
