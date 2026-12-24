@@ -90,7 +90,11 @@ def extract(insns, reader):
             if iv is not None:
                 win.append((vreg[:-1], "imm", iv))               # key by full reg: r8 / r9
         win = win[-12:]
-        if mn.startswith("call"):
+        # A tail-call `jmp DebugAssert` / `jmp DebugPrint` (e.g. `ASSERT (FALSE)` as the last statement
+        # of a function) carries the same FileName-in-rcx + line-in-edx (or Ln%d vararg) window as a
+        # `call`, so classify jmp the same way. A regular control-flow jmp won't hold that window (it is
+        # reset at every call/jmp and the .c/inrange guards reject stray immediates), so it is a no-op.
+        if mn.startswith(("call", "jmp")):
             strs, imms, line_edx = {}, {}, None
             for reg, kind, val in win:
                 if kind == "str":
@@ -114,7 +118,7 @@ def extract(insns, reader):
                 if func is not None:
                     debugs.setdefault(func, []).append((line, a))
             win = []
-        elif mn.startswith(("ret", "jmp")):
+        elif mn.startswith("ret"):
             win = []
     return asserts, debugs
 
