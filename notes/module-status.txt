@@ -29,5 +29,3 @@ SecMain                 source      U41 SNP VMPL0 gate restored; instruction-com
 CpuMpPei@EDADEB9D       source      multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
 CpuDxe@1A1E4886         source      multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
 IoMmuDxe                source      SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
-Tcg2ConfigPei           source      SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
-Tcg2PlatformPei         source      SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 192 B short
