@@ -46,9 +46,9 @@ evidence for every row: `PATCHES.md`.
 
 <!-- progress:begin -->
 ```
-██████████████████████████████▓▓▓▓▓▓▓▓▓▓
-█ byte-identical rebuild                       90 / 119  (76%)
-▓ built from source, not yet byte-identical    29 / 119  (24%)
+███████████████████████████████▓▓▓▓▓▓▓▓▓
+█ byte-identical rebuild                       91 / 119  (76%)
+▓ built from source, not yet byte-identical    28 / 119  (24%)
 ░ known behaviour gap (no source yet)           0 / 119  (0%)
 ```
 
