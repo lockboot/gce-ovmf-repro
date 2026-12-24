@@ -7,9 +7,6 @@
 # Maintained by the integrator.
 
 BdsDxe                  source      G24 revs 1-6, G38 (FallbackEmulationLib behaviour confirmed against the image HLIL), G39, G94, G37 rev 5; residue BmBoot.c layout (lane4), BdsPlatform.c NvVars dead-code lines (lane3), register allocation, library order, PvUefiLib bytes
-ConPlatformDxe          source      every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
-DriverHealthManagerDxe  source      every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
-Shell                   source      every function exact; library link order differs (same library set; emergent BaseTools topological-sort order, levers exhausted; notes/liborder-basetools-hypothesis.md)
 DxeCore                 source      G43 module-load reporting
 GSetup                  source      G20 revs 1-5; all 15 app functions byte-exact (own net 0); residue AutoGen.c +13 __LINE__ (unreferenced declarations, unidentified) and GUID pointer tables following library order
 LegacyBiosDxe           source      G37 revs 1-4; every function exact, .data identical; remaining diff is call displacements from library .text order
