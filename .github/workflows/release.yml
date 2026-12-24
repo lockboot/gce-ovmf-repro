@@ -1,0 +1,201 @@
+# DRAFT release workflow (lane6, B109) -- for lane1 to review and the user to approve for
+# .github/workflows/release.yml.
+#
+# Release model (user, 2026-12-25): ONE release per chosen upstream Google TDX blob. For the pinned
+# target (images/gce-ovmf-tdx-624ac419.fd) this workflow: builds the from-source OVMF.fd
+# reproducibly, fetches Google's DETACHED endorsement <sha384>.fd.signed from the public transparency
+# bucket, verifies it cryptographically with release-verify --verify-signature (Google's TCB root),
+# attests build provenance with GitHub OIDC (no private key), and -- only after a human approves the
+# `release` environment -- publishes a GitHub Release. To release a different blob, add its SHA256SUMS
+# entry + OBJ_ mapping (Makefile) and tag for it; one blob = one release.
+#
+# Build-time patches (B100): `make build`/`make baseline` runs the `patches` target first, which
+# applies patches/boringssl/*.patch to the submodule working tree (submodule stays pinned; .gitmodules
+# marks it ignore=dirty so the applied patch keeps `git status` clean). So the exact-hash build the
+# workflow runs already includes the carried GCE source patches; no extra step.
+#
+# Honesty rules baked in (user/lane1, 2026-12-25):
+#   - a release is never cut automatically: it is tag-triggered AND gated on the `release`
+#     environment, which must be configured in repo Settings with the user as a required reviewer
+#     (that is the per-release "go");
+#   - the signature is a HARD gate: if the built .fd's SHA-384 matches an endorsement but the Google
+#     TCB signature does NOT verify (tampered/forged/non-pinned root), release-verify exits 2 and the
+#     job FAILS -- no release. A build that does not yet hash-match has no endorsement (404) and is
+#     published only as a clearly labelled PARTIAL reproduction with the fddiff report, never as a
+#     substitute for Google's image; Google's exact-hash baseline .fd (OVMF-baseline.fd) is never uploaded;
+#   - every release is created as a DRAFT (partial reproductions also as pre-release); a person publishes it;
+#   - attestation is GitHub OIDC artifact attestation only; we hold no signing key;
+#   - Csm16 (SeaBIOS): DECIDED (user) -- pulled from the image as a declared binary input, listed with
+#     its hash and provenance, until Google provides the SeaBIOS source; no Csm16-excluded variant;
+#     never presented as "built".
+
+name: release
+
+on:
+  push:
+    tags: ['repro-v*']       # e.g. repro-v2026.07.31; tagging is the trigger
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: commit/tag to build
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      reproduced: ${{ steps.verify.outputs.reproduced }}
+      signature_verified: ${{ steps.verify.outputs.signature_verified }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
+      sha384: ${{ steps.verify.outputs.sha384 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          ref: ${{ github.event.inputs.ref || github.ref }}
+
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image (no sweep toolchains), cached
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          build-args: SWEEP_TOOLCHAINS=0
+          tags: goog-edk2:build
+          load: true
+          cache-from: type=gha,scope=build-image
+          cache-to: type=gha,scope=build-image,mode=max
+      - name: Cache pinned clang snapshot
+        uses: actions/cache@v6
+        with:
+          path: toolchains
+          key: clang-${{ hashFiles('Makefile') }}
+
+      # Reproducible build (SOURCE_DATE_EPOCH + pinned toolchain + fixed workspace path are in the
+      # Makefile). `make baseline` also proves the FD assembly is exact by substituting the
+      # not-yet-reproduced modules and checking the SHA-256 (tools/hashcheck.py).
+      - name: Build from source, then exact-hash baseline
+        run: make baseline
+
+      - name: Install signature-verification dep
+        run: python3 -m pip install --quiet cryptography
+
+      - name: Measure and verify against Google's signed endorsement
+        id: verify
+        run: |
+          set -euo pipefail
+          FD=$(echo out/*/OVMF.fd)
+          # --fetch pulls the detached <sha384>.fd.signed from the public bucket (no key, no secrets).
+          # --verify-signature is the full cryptographic gate against the committed Google TCB root
+          # (tools/trust/GCE-cc-tcb-root_1.crt, checked against the in-tool SHA-256 pin).
+          # Exit codes: 0 = hash matches an endorsement AND the signature verified (full reproduction);
+          # 3 = no endorsement for our digest (not yet byte-identical -> PARTIAL, allowed);
+          # 2 = an endorsement matched our digest but the signature/root FAILED -> HARD FAIL (no release).
+          rc=0
+          python3 -I tools/release-verify.py "$FD" --fetch \
+            --verify-signature --root-cert tools/trust/GCE-cc-tcb-root_1.crt \
+            --json out/measurements.json || rc=$?
+          if [ "$rc" = 2 ]; then echo "::error::signature/digest verification FAILED"; exit 1; fi
+          if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then echo "::error::release-verify rc=$rc"; exit 1; fi
+          python3 -I tools/fddiff.py "$TARGET_FD" "$FD" > out/fddiff.txt || true
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          m = json.load(open("out/measurements.json"))
+          sig = (m.get("endorsement") or {}).get("signature") or {}
+          print(f"reproduced={'true' if m.get('reproduced') else 'false'}")
+          print(f"signature_verified={'true' if sig.get('verified') else 'false'}")
+          print(f"sha256={m['sha256']}")
+          print(f"sha384={m['sha384']}")
+          PY
+        env:
+          TARGET_FD: images/gce-ovmf-tdx-624ac419.fd
+
+      - name: Record declared binary inputs (Csm16, SeaBIOS -- NOT built)
+        run: |
+          # Csm16 is a declared input, extracted from Google's image at build time. Publish its
+          # hash + provenance, never the blob, never as "built".
+          python3 -I tools/extract-blobs.py "$TARGET_FD" edk2 >/dev/null
+          {
+            echo "# Declared binary inputs (no source yet; not built from source)";
+            echo "Csm16  SeaBIOS 1.8.2-google  legacy-BIOS CSM  (source requested from Google)";
+            sha256sum edk2/OvmfPkg/Csm/Csm16/Csm16.bin | sed 's#edk2/##';
+          } > out/declared-inputs.txt
+        env:
+          TARGET_FD: images/gce-ovmf-tdx-624ac419.fd
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-staging
+          path: |
+            out/*/OVMF.fd
+            out/measurements.json
+            out/fddiff.txt
+            out/declared-inputs.txt
+            out/*/baseline-blobs.txt
+          if-no-files-found: error
+
+  attest:
+    needs: build-verify
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write        # OIDC for keyless attestation
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release-staging, path: staging }
+      - name: Attest build provenance (SLSA, GitHub OIDC)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: staging/*/OVMF.fd
+      - uses: actions/upload-artifact@v7
+        with: { name: release-staging, path: staging, overwrite: true }
+
+  publish:
+    needs: [build-verify, attest]
+    runs-on: ubuntu-24.04
+    environment: release       # <-- required reviewer = the user's per-release "go"
+    permissions:
+      contents: write          # create the GitHub Release
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release-staging, path: staging }
+      - name: Compose release notes
+        run: |
+          REP='${{ needs.build-verify.outputs.reproduced }}'
+          SIG='${{ needs.build-verify.outputs.signature_verified }}'
+          if [ "$REP" = true ]; then
+            echo "## Full reproduction" > notes.md
+            echo "The from-source OVMF.fd hashes identically to Google's endorsed image." >> notes.md
+            [ "$SIG" = true ] && echo "Google's TCB signature (RSA-PSS, root GCE-cc-tcb-root) verifies over these exact bytes." >> notes.md
+          else
+            echo "## PARTIAL reproduction (not a substitute for Google's image)" > notes.md
+            echo "The from-source OVMF.fd does NOT yet hash-match Google's image. It is published" >> notes.md
+            echo "for inspection only. See fddiff.txt for the remaining differing modules." >> notes.md
+          fi
+          { echo; echo '```'; cat staging/measurements.json; echo '```'; } >> notes.md
+          { echo; echo '### Declared inputs'; cat staging/declared-inputs.txt; } >> notes.md
+          { echo; echo '### FD diff'; echo '```'; head -20 staging/fddiff.txt; echo '```'; } >> notes.md
+      # Always a DRAFT (user, 2026-12-24): a person publishes it by hand after review; partial
+      # reproductions are additionally marked pre-release.
+      - name: Publish GitHub Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          REP='${{ needs.build-verify.outputs.reproduced }}'
+          TITLE=$([ "$REP" = true ] && echo "Reproduced ${{ github.ref_name }}" || echo "Partial reproduction ${{ github.ref_name }}")
+          gh release create "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --title "$TITLE" \
+            --draft \
+            $([ "$REP" = true ] || echo --prerelease) \
+            --notes-file notes.md \
+            staging/*/OVMF.fd \
+            staging/measurements.json staging/fddiff.txt staging/declared-inputs.txt \
+            staging/*/baseline-blobs.txt

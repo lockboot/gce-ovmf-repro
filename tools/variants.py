@@ -349,6 +349,24 @@ def capture(mod, func, snap, target_range=None):
     lto = [a for a in argv if a.startswith("-flto")]
     if lto:
         raise SystemExit(f"command uses {lto}: object bytes are not final; LTO replay not implemented")
+    # Staleness guard: the #1 cause of a spurious GATE FAILED is a STALE object -- a source edited +
+    # built then reverted (git checkout) without a rebuild, or an INF change AutoGen did not
+    # invalidate. The GATE then compares clean source against the stale object. Refuse if the object
+    # is older than its source or the linked .efi so no one sweeps against a wrong baseline.
+    oh = matches[0]
+    om = os.path.getmtime(oh)
+    stale = []
+    sh = ws_to_host(src)
+    if os.path.exists(sh) and om < os.path.getmtime(sh):
+        stale.append(f"its source ({os.path.basename(src)})")
+    if os.path.exists(efi) and om < os.path.getmtime(efi):
+        stale.append(f"the linked {mod}.efi")
+    if stale:
+        raise SystemExit(
+            f"[capture] REFUSING: {os.path.basename(obj)} is older than {' and '.join(stale)} -- the "
+            f"object is STALE, so the GATE would fail spuriously and every d-ins would be meaningless. "
+            f"Rebuild first (`make build`), and after ANY library/INF change also wipe edk2/Build/OvmfX64 "
+            f"first (AutoGen does not invalidate on INF edits), then re-run.")
     os.makedirs(cdir, exist_ok=True)
     for f in glob.glob(os.path.join(cdir, "debug", "*")):
         os.remove(f)
@@ -429,16 +447,11 @@ def compile_cmd(meta, src_c, obj):
             new.append(a)
         i += 1
     new[1:1] = ["-iquote", srcdir, f"-fmacro-prefix-map={sdir}={srcdir}", f"-fdebug-prefix-map={sdir}={srcdir}"]
-    extra = meta.get("extra_cflags") or ""
-    if extra:
-        # append after the response file so these override earlier flags (last-wins on the clang CLI)
-        new += shlex.split(extra)
     return " ".join(shlex.quote(x) for x in new)
 
 
 def run(args):
     meta = load_ctx(args.module, args.function, args.snap, args.target_range, args.recapture)
-    meta["extra_cflags"] = getattr(args, "cflags", "") or ""
     func, cdir = args.function, ctx_dir(args.module, args.function)
     if not meta.get("target_range"):
         raise SystemExit("no target range: pass --target-range START-END (hex)")
@@ -726,7 +739,6 @@ def main():
             p.add_argument("--run")
             p.add_argument("--show", type=int, default=0)
             p.add_argument("--recapture", action="store_true")
-            p.add_argument("--cflags", default="", help="extra clang flags appended to the compile (build-flag sweep)")
         if c in ("run", "capture"):
             p.add_argument("--target-range", type=rng)
         if c == "gen":

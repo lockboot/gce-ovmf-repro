@@ -78,17 +78,16 @@ Pass `--target-range` (hex, from fnbound/verify-lead) whenever the auto-estimate
 not match the function's instruction count (a wrong window corrupts the ranking, not the byte GATE).
 Run a per-function sweep as a background job; the GATE line proves the harness reproduces our build.
 
-**TRUST A SWEEP ONLY WHEN ITS GATE SAYS `EXACT`.** The gate compiles `_orig` (the unmodified snapshot
-source) and checks its function bytes equal the real build's. If it prints `DIFFERENT`, the captured
-compile context is stale or unfaithful (e.g. it predates a rebase) and every d-ins/sim is meaningless
--- recapture (varbeam recaptures by default; `--no-recapture` opts out) and rerun until the gate is
-EXACT before acting on any result.
+## Capture staleness (variants.capture will REFUSE a stale object)
 
-**Most common GATE-FAILED cause: a STALE build object.** If you edited the function, then reverted
-the edit with `git checkout` WITHOUT rebuilding, `out/.../X.efi` and the module's `.obj` still hold the
-experimental code while the source is clean -- recapture snapshots that stale object, so the gate shows
-the whole function "DIFFERENT" (its byte count ~= the function size). Fix: rebuild the module
-(`make build MODULE=<inf>`) so the object matches the current source, THEN run the sweep. (Verified: a
-reverted GetBootInfo experiment left BdsDxe's object stale -> GATE FAILED 791 bytes; a plain rebuild
-made it EXACT. A sibling function untouched by the experiment gated EXACT throughout, which is how you
-tell a stale-object failure from a genuine capture/flag bug.)
+The #1 cause of a spurious `GATE FAILED` is a STALE build object: a source edited + built then
+reverted (`git checkout`) without a rebuild, or a library/INF change that AutoGen did not
+invalidate. The GATE then compares clean source against the stale object and reports the whole
+function "DIFFERENT" (~ the function size in bytes). `variants.capture` now refuses when the object
+is older than its source or the linked `.efi`, printing a rebuild hint.
+
+Before any sweep: run `make build` so the object matches current source. After ANY library/INF
+change (e.g. a PvUefiLib `.inf` edit like B94/B97), also `rm -rf edk2/Build/OvmfX64` first and
+clean-build -- AutoGen does NOT invalidate on INF edits, so a plain rebuild can leave stale
+AutoGen.h/PCD values and the single-TU rebuild will not reproduce the module. Trust a sweep only
+when the GATE prints EXACT.
