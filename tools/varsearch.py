@@ -629,17 +629,25 @@ def run_dir(mod, fn, d, runname, snap, target_range):
 
 
 def _callgraph_range(mod, func, built_size):
-    """Run fnbound --callgraph to locate a mis-paired function; return (entry, entry+built_size)."""
+    """Resolve a mis-paired function's real target range. Prefer fnbound's evidence-based MAIN output
+    (the `t:0xSTART-0xEND <func> conf` row, which is reliable for functions with a __func__/string/GUID
+    anchor); fall back to --callgraph's CONFIRMED entry (+ our size) for functions pinned only by a
+    caller. Returns (start, end) or None."""
     import subprocess
-    r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "fnbound.py"), mod, "--callgraph", func],
-                       capture_output=True, text=True, cwd=V.ROOT)
-    m = re.search(r"CONFIRMED target address:\s*(0x[0-9a-f]+)", r.stdout)
-    if not m:
-        print(f"# fnbound --callgraph could not confirm {func}; pass --target-range manually",
-              file=sys.stderr)
-        return None
-    entry = int(m.group(1), 16)
-    return (entry, entry + built_size)
+    main = subprocess.run([sys.executable, "-I", os.path.join(HERE, "fnbound.py"), mod],
+                          capture_output=True, text=True, cwd=V.ROOT)
+    for line in main.stdout.splitlines():
+        m = re.match(r"\s*t:0x([0-9a-f]+)-0x([0-9a-f]+)\s+" + re.escape(func) + r"\b", line)
+        if m:
+            return (int(m.group(1), 16), int(m.group(2), 16))
+    cg = subprocess.run([sys.executable, "-I", os.path.join(HERE, "fnbound.py"), mod, "--callgraph", func],
+                        capture_output=True, text=True, cwd=V.ROOT)
+    m = re.search(r"CONFIRMED target address:\s*(0x[0-9a-f]+)", cg.stdout)
+    if m:
+        entry = int(m.group(1), 16)
+        return (entry, entry + built_size)
+    print(f"# fnbound could not resolve {func}'s range; pass --target-range manually", file=sys.stderr)
+    return None
 
 
 def main():
@@ -669,11 +677,11 @@ def main():
     if tr is None and meta.get("target_range") and meta.get("built_size"):
         ts, te = meta["target_range"]
         span, bsz = te - ts, meta["built_size"]
-        if span * 2 < bsz or span > bsz * 2:   # estimate off by >2x in either direction = mis-paired
+        if span * 3 < bsz * 2 or span * 2 > bsz * 3:   # estimate off by >1.5x either way = mis-paired
             tr = _callgraph_range(args.module, args.function, bsz)
             if tr:
                 print(f"# target-range auto-fallback: fnbyname estimate {span:#x} vs our {bsz:#x} "
-                      f"(>2x off); fnbound --callgraph -> {tr[0]:#x}-{tr[1]:#x}")
+                      f"(>1.5x off); fnbound -> {tr[0]:#x}-{tr[1]:#x}")
                 meta = V.load_ctx(args.module, args.function, args.snap, tr, True)
     cdir = V.ctx_dir(args.module, args.function)
     base = open(os.path.join(cdir, "source.c"), newline="").read().replace("\r\n", "\n")
