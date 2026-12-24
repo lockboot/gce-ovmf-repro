@@ -22,7 +22,6 @@ UiApp                   source      no Google change of its own
 Tcg2Dxe                 source      U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
 PlatformDxe             source      G32; own functions exact
 PvUefiRuntimeDxe        source      G23 (thunk, Initialize order, runtime protocol with state machine and Commit gate, shared-mem base 0, EFIAPI helpers); the export path is inert in the image too (no writer of the count); residue: state kept as one struct in the image (.bss order, Export not constant-folded), layout (lane5)
-CpuMpPei@280251C4       source      single-processor copy; G51/G52 logic, no SVSM
 
 
 AmdSevDxe               source      G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
@@ -32,4 +31,3 @@ CpuDxe@1A1E4886         source      multi-processor copy; SVSM VMSA/AP create vi
 IoMmuDxe                source      SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
 Tcg2ConfigPei           source      SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 128 B short
 Tcg2PlatformPei         source      SVSM vTPM via Tpm2DeviceLibDTpmSvsm (U53-U58, U24, G34); 192 B short
-TpmMmioSevDecryptPei    source      SNP page-state reconstructed (U60-U63); 124/131
