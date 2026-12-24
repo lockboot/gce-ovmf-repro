@@ -825,8 +825,13 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_assertblock), _op_from_whole(mut_moveassign, safe=False),
     _op_from_whole(mut_castparam, safe=False),
     _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap), _op_from_whole(mut_debugargs),
-    _op_from_whole(mut_funclinkage),
     mut_earlyreturn,          # already yields (label, text)
+    # mut_funclinkage is intentionally NOT in the beam: toggling the MEASURED function's own linkage
+    # only changes its symbol/emission-ORDER (a full-build .text effect varbeam cannot see), not its
+    # body bytes, and `static` removes the symbol so the function becomes unmeasurable. Its useful form
+    # -- toggling a CALLEE's linkage to change whether it inlines into the measured function -- is a
+    # whole-file op; run it via `varbeam --source-func <callee>` or by hand for the emission-order lever.
+    # It stays in WHOLETEXT_RULES (singles/pairs driver + --source-func) but is kept out of OPERATORS.
 ]
 LINE_SHIFTING_OPS = [
     _op_from_whole(mut_initassign), _op_from_whole(mut_cachedptr),
