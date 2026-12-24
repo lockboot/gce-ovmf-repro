@@ -137,16 +137,27 @@ def main():
     copies = {}
     for g, n, pe in mods_with_guid(fd):
         copies.setdefault(n, []).append((g, pe))
-    target, paths = {}, {}
+    target, paths, guids = {}, {}, {}
     for n, cs in copies.items():
         if len(cs) == 1:
             target[n] = cs[0][1]
             paths[n] = os.path.join(bdir, n + ".efi")
+            guids[n] = cs[0][0]
         else:
             for g, pe in cs:
                 key = f"{n}@{g[:8]}"
                 target[key] = pe
                 paths[key] = built_path(bdir, n, g) or os.path.join(bdir, f"{n}_{g}.efi")
+                guids[key] = g
+    # Our assembled FV (if built): each XIP PEIM's GenFv-rebased ImageBase, keyed by FILE_GUID.
+    # Lets a REBASED module report its FV-placement delta vs the target (0 = placed identically in
+    # the FV; nonzero = it sits downstream of an oversized DIFF PEIM that shifted the XIP layout).
+    ourfv = {}
+    ovmf = os.path.join(bdir, "OVMF.fd")
+    if os.path.exists(ovmf):
+        for g, _n, pe in mods_with_guid(ovmf):
+            if pe[:2] == b"MZ":
+                ourfv[g] = image_base(pe)
     counts = {}
     for n in sorted(target):
         if want and n not in want and n.split("@")[0] not in want:
@@ -160,7 +171,14 @@ def main():
         if a == b:
             status = "IDENTICAL"
         elif len(a) == len(b) and a[:2] == b"MZ" and rebase(b, image_base(a)) == a:
-            status = "REBASED (identical once relocated to the target's XIP address)"
+            ofv = ourfv.get(guids.get(n))
+            if ofv is None:
+                fv = ""  # no assembled OVMF.fd to compare FV placement against
+            elif ofv == image_base(a):
+                fv = "; FV-placed (byte-identical in the assembled FV)"
+            else:
+                fv = f"; FV delta {ofv - image_base(a):+#x} (downstream of an oversized DIFF PEIM)"
+            status = f"REBASED (identical once relocated to the target's XIP address{fv})"
         else:
             diff = [i for i in range(min(len(a), len(b))) if a[i] != b[i]]
             first = diff[0] if diff else min(len(a), len(b))
