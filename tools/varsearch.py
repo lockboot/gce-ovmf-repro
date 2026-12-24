@@ -663,6 +663,38 @@ def mut_debugargs(fn):
             yield (f"dbgargs.{start}.{lab}", fn[:start] + ",".join(head + p) + fn[end:], None)
 
 
+def mut_funclinkage(fn):
+    """Toggle the whole FUNCTION's STATIC <-> external linkage. SAFE: it is the same function, only
+    clang's emission slot / inlining changes (the [[external-linkage-emission-order]] lever that moved
+    PvUefiRuntimeDxe's methods) -- do NOT confuse with the UNSAFE static-on-a-LOCAL (mut_static).
+    variants.py's function_span includes the modifier lines, so `fn` begins with STATIC or the return
+    type. Line-neutral: a STATIC on its own line is blanked (G166 style); an inline or added STATIC keeps
+    the line. NOTE: measured in isolation this moves only THIS fn's object bytes; the emission-ORDER
+    payoff needs the full-build .text check -- a varsearch hit here is a strong lead, confirm with a build.
+    (Helper split/merge -- the other lane1 operator -- is intentionally omitted: it adds/removes a whole
+    function, so it is whole-FILE and inherently NOT line-neutral; it cannot pass the beam's hard
+    constraint and does not fit the pure op(fn)->variants contract. Do those by hand.)"""
+    lines = fn.split("\n")
+    for i, l in enumerate(lines):
+        if l.strip():
+            break
+    else:
+        return
+    first = lines[i]
+    st = first.strip()
+    out = lines[:]
+    if st == "STATIC":                               # own-line STATIC -> blank (external)
+        out[i] = ""
+        yield ("funclink.extern", "\n".join(out), None)
+    elif st.startswith("STATIC "):                   # inline "STATIC TYPE" -> "TYPE" (external)
+        out[i] = first.replace("STATIC ", "", 1)
+        yield ("funclink.extern", "\n".join(out), None)
+    elif not st.startswith(("//", "/*", "#")):       # no STATIC -> add it inline (static)
+        indent = first[:len(first) - len(first.lstrip())]
+        out[i] = indent + "STATIC " + st
+        yield ("funclink.static", "\n".join(out), None)
+
+
 # ---------------------------------------------------------------- line-neutrality (lane1 hard constraint)
 _LINE_DIRECTIVE = re.compile(r"^\s*#line\s+(\d+)")
 _LINE_SITE = re.compile(r"\b(ASSERT|ASSERT_EFI_ERROR|ASSERT_RETURN_ERROR|DEBUG)\s*\(")
@@ -709,7 +741,8 @@ WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign, "loopform
                    "cachedptr": mut_cachedptr, "uncache": mut_uncache, "assertblock": mut_assertblock,
                    "moveassign": mut_moveassign, "splitvar": mut_splitvar, "castparam": mut_castparam,
                    "ternary": mut_ternary, "commute": mut_commute, "stmtswap": mut_stmtswap,
-                   "debugargs": mut_debugargs}
+                   "debugargs": mut_debugargs,
+                   "funclinkage": mut_funclinkage}
 
 
 # ---------------------------------------------------------------- OPERATORS registry (beam driver API)
@@ -792,6 +825,7 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_assertblock), _op_from_whole(mut_moveassign, safe=False),
     _op_from_whole(mut_castparam, safe=False),
     _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap), _op_from_whole(mut_debugargs),
+    _op_from_whole(mut_funclinkage),
     mut_earlyreturn,          # already yields (label, text)
 ]
 LINE_SHIFTING_OPS = [

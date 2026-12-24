@@ -77,3 +77,9 @@ says so, and emits `VS.source_diff(orig, best, label)` — the diff a human appl
 Pass `--target-range` (hex, from fnbound/verify-lead) whenever the auto-estimated target window does
 not match the function's instruction count (a wrong window corrupts the ranking, not the byte GATE).
 Run a per-function sweep as a background job; the GATE line proves the harness reproduces our build.
+
+**TRUST A SWEEP ONLY WHEN ITS GATE SAYS `EXACT`.** The gate compiles `_orig` (the unmodified snapshot
+source) and checks its function bytes equal the real build's. If it prints `DIFFERENT`, the captured
+compile context is stale or unfaithful (e.g. it predates a rebase) and every d-ins/sim is meaningless
+-- recapture (varbeam recaptures by default; `--no-recapture` opts out) and rerun until the gate is
+EXACT before acting on any result.
