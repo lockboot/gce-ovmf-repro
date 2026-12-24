@@ -15,4 +15,3 @@ Tcg2Dxe                 source      U23, G45, G46; real AmdSvsmLib as in the ima
 PvUefiRuntimeDxe        source      G23 (thunk, Initialize order, runtime protocol with state machine and Commit gate, shared-mem base 0, EFIAPI helpers); the export path is inert in the image too (no writer of the count); residue: state kept as one struct in the image (.bss order, Export not constant-folded), layout (lane5)
 
 
-SecMain                 source      U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)

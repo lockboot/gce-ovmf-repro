@@ -60,7 +60,7 @@ RUN = docker run --rm -u $(shell id -u):$(shell id -g) \
 	-e WORKSPACE=$(WS) -e CLANG_BIN=$(CLANG_BIN) -e HOME=/tmp $(NASM_ENV) \
 	-e SOURCE_DATE_EPOCH=1736499600 $(IMAGE)
 
-.PHONY: image image-ci basetools blobs genfv build genmake baseline progress metrics compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
+.PHONY: image image-ci basetools blobs patches genfv build genmake baseline progress metrics compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
 
 image:
 	docker build -t $(IMAGE) .
@@ -87,7 +87,20 @@ CLEAN      ?= 1
 blobs: $(TARGET_FD)
 	python3 -I tools/extract-blobs.py $(TARGET_FD) edk2 >/dev/null
 
-build: basetools blobs
+# GCE dependency patches (PATCHES.md B-rows): the submodule stays pinned at its upstream commit and
+# each patch rides on top, applied to the submodule's working tree before the build compiles it.
+# Idempotent: a patch that already applies in reverse is skipped. .gitmodules marks the submodule
+# ignore=dirty, so the applied patch does not dirty `git -C edk2 status` (resync/merge stay clean).
+BORINGSSL := edk2/CryptoPkg/Library/BoringSslLib/boringssl
+patches:
+	@for p in patches/boringssl/*.patch; do \
+		[ -e "$$p" ] || continue; \
+		if git -C $(BORINGSSL) apply --reverse --check "$(CURDIR)/$$p" 2>/dev/null; then continue; fi; \
+		git -C $(BORINGSSL) apply --check "$(CURDIR)/$$p" && git -C $(BORINGSSL) apply "$(CURDIR)/$$p" \
+			&& echo "patches: applied $$p" || { echo "patches: FAILED to apply $$p" >&2; exit 1; }; \
+	done
+
+build: basetools blobs patches
 	$(if $(filter 1,$(CLEAN)),rm -rf edk2/Build/OvmfX64)
 	$(RUN) bash -c '. ./edksetup.sh BaseTools >/dev/null && build -q -n $(shell nproc) -t CLANGDWARF -a X64 -b DEBUG \
 		-p $(DSC) $(DEFINES) $(if $(MODULE),-m $(MODULE))'
@@ -110,7 +123,7 @@ metrics:
 # AutoGen + makefile generation only (no compile): writes each module's
 # OUTPUT/static_library_files.lst (the real link order) in ~seconds. Oracle for
 # tools/genorder.py. CLEAN=1 wipes Build first for a from-scratch order.
-genmake: basetools blobs
+genmake: basetools blobs patches
 	$(if $(filter 1,$(CLEAN)),rm -rf edk2/Build/OvmfX64)
 	$(RUN) bash -c '. ./edksetup.sh BaseTools >/dev/null && build genmake -q -n $(shell nproc) -t CLANGDWARF -a X64 -b DEBUG \
 		-p $(DSC) $(DEFINES)'
