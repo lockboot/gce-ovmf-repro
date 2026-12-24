@@ -46,6 +46,7 @@ The image has no symbols, and similarity-based pairing mis-places small or restr
 |---|---|
 | `linemap.py MOD=...` | Every embedded `__LINE__`, target vs built, with the first divergence per function. |
 | `assertlines.py` | ASSERT call sites (file, line, expression) in a module; diff two modules. |
+| `linelogic.py FILE...` | Each line's logical `__LINE__` honouring `#line` directives; lists every ASSERT/DEBUG as physical vs image line and flags mismatches. Fast line-neutrality pre-check before a byte-compare build (lane2). |
 | `autogenshift.py` / `autogensolve.py` | AutoGen.c line shift per module (reads the fresh AutoGen.c; fails loudly if stale), and a cross-module solve. |
 | `ctorlist.py` | Decodes a module's ProcessLibraryConstructorList call sequence (constructor order). Prefer it over `ctororder.py`, which mis-decodes some image cases. |
 | `fileversion.py` | Which upstream revision of a source file the target was built from, by its ASSERT lines. |
