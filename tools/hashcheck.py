@@ -21,7 +21,16 @@ def main():
     th, bh = hashlib.sha256(t).hexdigest(), hashlib.sha256(b).hexdigest()
     blobs = None
     if len(sys.argv) == 4:
-        blobs = sum(1 for l in open(sys.argv[3]) if l.strip() and not l.startswith("#"))
+        rep = [l for l in open(sys.argv[3]) if l.strip() and not l.startswith("#")]
+        blobs = len(rep)
+        # Guard: generated tables (PCD database, VFR/UNI offsets, compiled ASL) must stay reproduced
+        # from source. A module borrowing one of these from the target re-adds a pcddb/vfruni/aml tag
+        # to its report line. Warn loudly so a regression in those does not hide inside the module set.
+        gen = [l.split()[0] for l in rep
+               if any(t in l[l.rfind("["):] for t in ("pcddb", "vfruni", "aml"))]
+        if gen:
+            print(f"BASELINE: WARNING: {len(gen)} module(s) now borrow a generated table "
+                  f"(pcddb/vfruni/aml) from the target: {', '.join(sorted(set(gen)))}", file=sys.stderr)
     if th == bh:
         extra = f"; {blobs} modules still from the target's sections" if blobs is not None else ""
         print(f"BASELINE: IDENTICAL to {sys.argv[1]} (sha256 {bh}){extra}")

@@ -105,6 +105,7 @@ progress:
 metrics:
 	python3 -I tools/compare.py $(TARGET_FD) $(OUT) > $(OUT)/compare.txt
 	python3 -I tools/metrics.py $(TARGET_FD) $(OUT) $(OUT)/compare.txt --tip $$(git -C edk2 rev-parse --short=10 HEAD) --write
+	-python3 -I tools/fddiff.py $(TARGET_FD) $(OUT)/OVMF.fd --headline
 
 # AutoGen + makefile generation only (no compile): writes each module's
 # OUTPUT/static_library_files.lst (the real link order) in ~seconds. Oracle for
