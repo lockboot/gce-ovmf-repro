@@ -1,45 +1,42 @@
 #!/usr/bin/env python3
-"""Generate an lld --symbol-ordering-file for PvUefiRuntimeDxe (G177, "ours").
+"""Generate an lld --symbol-ordering-file that reorders a few symbols within one section.
 
-With -fdata-sections every global is its own .bss.<name> section; lld orders those sections by
-the object's emission order, which our GlobalOpt scrambles relative to the GCE image. The image
-lays the 7 runtime-state globals out in strict declaration order (state block at image 0x1f6a8):
+With -ffunction-sections / -fdata-sections every function/global is its own
+.text.<name> / .data.<name> / .bss.<name> section; lld orders those sections by the object's
+emission order, which clang's GlobalOpt / emission heuristics sometimes scramble relative to the
+GCE image. This script reads a module's own .map, takes the FULL list of that section's symbols in
+their current link order, and permutes ONLY the symbols you name into the order you give, IN PLACE.
+Every other symbol keeps its current slot, so the moved run stays anchored where it already links
+(rather than being pulled to the front of the section, which listing only the moved symbols would do).
 
-    mRegisteredGetVariable, mStatePtr, mStateB8, mStateBc, mStateC0, mStateC4, mStateC8
+The named symbols must already be a CONTIGUOUS run in current link order (you are reordering within
+that run, not relocating across the section). The result is stable: re-running on a .map built WITH
+the generated file reproduces the same file, so it will not drift silently.
 
-This script reads PvUefiRuntimeDxe's own .map, takes the FULL list of .bss symbols in their
-current link order, and permutes ONLY those 7 into declaration order in place. Every other section
-keeps its current slot, so the state block stays anchored where it already links (0x1e6a8 here =
-image 0x1f6a8) instead of being pulled to the front of .bss (which listing only the 7 would do).
+usage: gen-symorder.py <module.map> <output-file> --section .text|.data|.bss \
+                        --order sym1,sym2,...[,symN] [--tag TAG]
 
-The result is stable: re-running it on a .map built WITH the file reproduces the same file (the
-non-state symbols' order does not change), so it will not drift silently.
+  --section   section whose symbols to list and permute (default .bss).
+  --order     comma-separated symbols in the DESIRED order; must be a contiguous run in the map.
+  --tag       free-text tag placed in the header comment (default: the module name from the map
+              path); pass --tag G177 to reproduce PvUefiRuntimeDxe.symorder byte-identically.
 
-usage: gen-symorder.py <PvUefiRuntimeDxe.map> <output-file>
+Example (PvUefiRuntimeDxe, G177 -- byte-identical to the committed file):
+  gen-symorder.py PvUefiRuntimeDxe.map PvUefiRuntimeDxe.symorder --section .bss --tag G177 \
+      --order mRegisteredGetVariable,mStatePtr,mStateB8,mStateBc,mStateC0,mStateC4,mStateC8
 """
+import argparse
+import os
 import re
 import sys
 
-# Declaration order = image state-block layout (a8,b0,b8,bc,c0,c4,c8).
-DECL_ORDER = [
-    "mRegisteredGetVariable",
-    "mStatePtr",
-    "mStateB8",
-    "mStateBc",
-    "mStateC0",
-    "mStateC4",
-    "mStateC8",
-]
-STATE = set(DECL_ORDER)
 
-SEC = re.compile(r"\(\.bss\.([A-Za-z0-9_]+)\)\s*$")
-
-
-def bss_symbols_in_link_order(map_path):
-    """.bss symbol names in ascending-address (link) order, de-duplicated."""
+def symbols_in_link_order(map_path, section):
+    """Section symbol names in ascending-address (link) order, de-duplicated."""
+    sec = re.compile(r"\(" + re.escape(section) + r"\.([A-Za-z0-9_]+)\)\s*$")
     rows = []
     for line in open(map_path):
-        m = SEC.search(line)
+        m = sec.search(line)
         if not m:
             continue
         va = int(line.split()[0], 16)
@@ -52,27 +49,42 @@ def bss_symbols_in_link_order(map_path):
     return out
 
 
-def permute_state_run(order):
-    """Replace the contiguous run of the 7 state globals with DECL_ORDER, in place."""
-    idxs = [i for i, n in enumerate(order) if n in STATE]
-    if len(idxs) != len(DECL_ORDER):
-        sys.exit("error: found %d of %d state symbols in map (%s)"
-                 % (len(idxs), len(DECL_ORDER), sorted(set(DECL_ORDER) - set(order))))
+def permute_run(order, move):
+    """Replace the contiguous run of `move` symbols with `move`'s order, in place."""
+    moveset = set(move)
+    if len(moveset) != len(move):
+        sys.exit("error: --order has duplicate symbols")
+    idxs = [i for i, n in enumerate(order) if n in moveset]
+    missing = moveset - set(order)
+    if missing:
+        sys.exit("error: symbols not in section: %s" % ", ".join(sorted(missing)))
     if idxs != list(range(idxs[0], idxs[0] + len(idxs))):
-        sys.exit("error: state globals are not a contiguous run in link order: %s" % idxs)
+        sys.exit("error: --order symbols are not a contiguous run in link order "
+                 "(positions %s); this tool only reorders within a contiguous run" % idxs)
     lo = idxs[0]
-    return order[:lo] + DECL_ORDER + order[lo + len(DECL_ORDER):]
+    return order[:lo] + list(move) + order[lo + len(move):]
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    order = permute_state_run(bss_symbols_in_link_order(sys.argv[1]))
-    with open(sys.argv[2], "w") as f:
-        f.write("# Generated by tools/gen-symorder.py -- do not hand-edit. (ours, G177)\n")
+    ap = argparse.ArgumentParser(usage=__doc__)
+    ap.add_argument("map")
+    ap.add_argument("output")
+    ap.add_argument("--section", default=".bss")
+    ap.add_argument("--order", required=True,
+                    help="comma-separated symbols in desired order (contiguous run)")
+    ap.add_argument("--tag", default=None)
+    args = ap.parse_args()
+
+    move = [s for s in args.order.split(",") if s]
+    tag = args.tag if args.tag is not None else os.path.basename(args.map).rsplit(".", 1)[0]
+
+    order = permute_run(symbols_in_link_order(args.map, args.section), move)
+    with open(args.output, "w") as f:
+        f.write("# Generated by tools/gen-symorder.py -- do not hand-edit. (ours, %s)\n" % tag)
         for name in order:
             f.write(name + "\n")
-    print("wrote %d symbols to %s" % (len(order), sys.argv[2]))
+    print("wrote %d %s symbols to %s (moved run: %s)"
+          % (len(order), args.section, args.output, ", ".join(move)))
 
 
 if __name__ == "__main__":
