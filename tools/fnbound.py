@@ -13,6 +13,9 @@ a confidence score, and flags when a single map/anchor window actually covers tw
 Reuses gapaudit.py internals (PE reader, map units, disassembly cache, built/target lookup).
 
 Usage: python3 -I tools/fnbound.py <Module>[@GUIDPREFIX]
+       python3 -I tools/fnbound.py <Module> --callgraph <BuiltSymbol>   (locate a tiny/mis-paired fn
+         by call graph: all target call/jmp entries, anchored on exact-paired neighbours, confirmed
+         via a caller's call target; same as LOCATE=<BuiltSymbol>)
 """
 import importlib.util
 import os
@@ -206,12 +209,147 @@ def collect(mod, snap=None, fd=None):
                 ntfuncs=len(tfuncs), used=used)
 
 
+def all_call_dests(insns, lo, hi):
+    """Every direct call/jmp rel32 destination inside [lo,hi): the set of true function entries
+    (plus internal jmp targets; callers-confirmation and the anchor window filter those out)."""
+    dests = set()
+    for _a, mn, ins in insns:
+        if mn.startswith(("call", "jmp")):
+            t = call_target(ins)
+            if t is not None and lo <= t < hi:
+                dests.add(t)
+    return dests
+
+
+def locate(d, target_name):
+    """Locate a built symbol's address in the TARGET .text by call graph, for functions too small or
+    too different for funcmatch to place (step (a)-(d) of the charter's locator):
+      (a) true entries  = every direct call/jmp dest in the target .text;
+      (b) anchors       = exact-paired (__func__, conf 1.0) functions, whose target addr is known;
+      (c) window        = the target address gap between the nearest exact neighbours in BUILT order;
+      (d) confirmation  = a built caller of target_name, paired to a target function whose body calls
+                          one of the candidate entries -> that candidate is target_name.
+    Returns (candidates_in_window, confirmed_addr_or_None, why)."""
+    bfuncs, rows, tins = d["bfuncs"], d["rows"], d["tins"]
+    if target_name not in bfuncs:
+        sys.exit(f"{target_name}: not a built symbol in {d['mod']}")
+    ta = bfuncs[target_name][0]
+    order = [k for k, _ in sorted(bfuncs.items(), key=lambda kv: kv[1][0])]
+    idx = order.index(target_name)
+
+    exact_tgt = {paired: s for s, e, nm, paired, conf, ev, idc in rows if conf == 1.0 and paired}
+    lo_anchor = next(((order[j], exact_tgt[order[j]]) for j in range(idx - 1, -1, -1)
+                      if order[j] in exact_tgt), None)
+    hi_anchor = next(((order[j], exact_tgt[order[j]]) for j in range(idx + 1, len(order))
+                      if order[j] in exact_tgt), None)
+    # target order may not equal built order; bracket by whichever anchors we have
+    present = [a for a in (lo_anchor, hi_anchor) if a]
+    wlo = min(a for _, a in present) if present else d["tlo"]
+    whi = max(a for _, a in present) if present else d["thi"]
+    dests = all_call_dests(tins, d["tlo"], d["thi"])
+    cands = sorted(x for x in dests if wlo <= x <= whi)
+    known_tgt = set(exact_tgt.values())
+    confirmed, why = None, []
+
+    # strongest signal: slide the built body's masked bytes over the target .text. A full match means
+    # target_name's bytes ARE in the image at that entry (funcmatch just mis-placed it).
+    bbody = bfuncs[target_name][4]
+    nmask = [ga.mask(i) for _a, _mn, i in bbody]
+    tmask = [ga.mask(i) for _a, _mn, i in tins]
+    taddr = [a for a, _mn, _i in tins]
+    run, at = ga.masked_run(nmask, tmask)
+    if nmask and run == len(nmask):
+        confirmed = taddr[at]
+        why.append(f"masked byte-identical match ({run}/{len(nmask)} insns) at {confirmed:#x}")
+    elif nmask and run >= 4:
+        why.append(f"partial masked match {run}/{len(nmask)} at {taddr[at]:#x} (differs -> use caller+window)")
+
+    # (d) caller confirmation: built callers of target_name, intersect their paired target bodies'
+    # call destinations (true entries, excluding already-known exact functions).
+    bcallers = [bn for bn, (ba, bsz, lib, bev, bbody2) in bfuncs.items()
+                if any(call_target(i) == ta for _a, _mn, i in bbody2)]
+    paired_bodies = {}
+    for s, e, nm, paired, conf, ev, idc in rows:
+        if paired:
+            paired_bodies.setdefault(paired, []).append((s, e, conf))
+    # union a caller's fragments (coalescing can split one caller into rows); intersect across
+    # DISTINCT callers (a function called by several is their common unresolved callee).
+    caller_set = None
+    for bc in bcallers:
+        bcset = set()
+        for (s, e, conf) in paired_bodies.get(bc, []):
+            # a CALL always targets a function entry; internal jmps (cold blocks) are not entries
+            td = {call_target(i) for a, mn, i in tins if s <= a < e and mn.startswith("call")}
+            td = {t for t in td if t and t in dests and t not in known_tgt}
+            bcset |= td
+            why.append(f"caller {bc} (conf {conf:.2f}) target@{s:#x} unresolved callees "
+                       f"{sorted(hex(x) for x in td)}")
+        if bcset:
+            caller_set = bcset if caller_set is None else (caller_set & bcset)
+    if confirmed is None and caller_set and len(caller_set) == 1:
+        confirmed = next(iter(caller_set))
+        why.append(f"caller-intersection pinpoints {confirmed:#x}")
+    elif confirmed is None and caller_set:
+        inwin = sorted(c for c in caller_set if wlo <= c <= whi)
+        if len(inwin) == 1:
+            confirmed = inwin[0]
+            why.append(f"caller-intersection + window pinpoints {confirmed:#x}")
+        else:
+            # rank the caller's unresolved callees by masked similarity to the built body, so a
+            # non-byte-identical tiny function still surfaces its best-matching entry.
+            tfuncs = {s: (s, e) for s, e, _b in split(tins, d["tlo"], d["thi"])}
+            byaddr = {a: k for k, (a, *_r) in bfuncs.items()}
+            scored = []
+            for c in caller_set:
+                if c in byaddr:                       # a known built function entry; skip
+                    continue
+                se = tfuncs.get(c)
+                if not se:
+                    continue
+                cbody = [ga.mask(i) for a, _mn, i in tins if se[0] <= a < se[1]]
+                r, _ = ga.masked_run(cbody, nmask) if cbody else (0, 0)
+                r2, _ = ga.masked_run(nmask, cbody) if cbody else (0, 0)
+                scored.append((max(r, r2), len(cbody), c))
+            scored.sort(reverse=True)
+            if scored:
+                best = scored[0]
+                why.append("best-match caller-callees (masked run / insns / addr): "
+                            + ", ".join(f"{s}/{n}@{a:#x}" for s, n, a in scored[:4]))
+                # accept the top if it is a clear, size-plausible winner
+                if best[0] >= 2 and abs(best[1] - len(nmask)) <= max(3, len(nmask)) and (
+                        len(scored) == 1 or best[0] > scored[1][0]):
+                    confirmed = best[2]
+                    why.append(f"ranked best match pinpoints {confirmed:#x} "
+                               f"(run {best[0]}, {best[1]} insns vs built {len(nmask)})")
+    return cands, confirmed, (lo_anchor, hi_anchor), bcallers, why
+
+
 def main():
     args = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
     pos = [a for a in sys.argv[1:] if "=" not in a]
-    mod = args.get("MOD") or (pos[0] if pos else None)
+    mod = args.get("MOD") or (pos[0] if pos and not pos[0].startswith("-") else None)
     if not mod:
         sys.exit(__doc__)
+    loc = args.get("LOCATE")
+    if not loc and "--callgraph" in sys.argv:
+        i = sys.argv.index("--callgraph")
+        loc = sys.argv[i + 1] if i + 1 < len(sys.argv) else None
+    if loc:
+        d = collect(mod, args.get("SNAP"), args.get("FD"))
+        cands, confirmed, anchors, bcallers, why = locate(d, loc)
+        lo_a, hi_a = anchors
+        print(f"# locate {loc} in {mod}  (built @ {d['bfuncs'][loc][0]:#x}, size {d['bfuncs'][loc][1]:#x})")
+        print(f"  anchors: lo={lo_a[0] + '@' + hex(lo_a[1]) if lo_a else '-'}  "
+              f"hi={hi_a[0] + '@' + hex(hi_a[1]) if hi_a else '-'}")
+        print(f"  built callers (exact-or-not): {sorted(bcallers) or 'none'}")
+        print(f"  candidate target entries in window: {[hex(c) for c in cands] or 'none'}")
+        if confirmed:
+            print(f"  >> CONFIRMED target address: {confirmed:#x}")
+        for w in why:
+            print(f"     - {w}")
+        if not confirmed and not why:
+            print("  (no caller confirmation; use the candidate list with --target-range in variants.py)")
+        return
     d = collect(mod, args.get("SNAP"), args.get("FD"))
     # a real "merged window" = one detected function that cites two DIFFERENT built-symbol names each
     # as a repeated __func__ (>=2 refs): two functions the boundary pass failed to separate.
