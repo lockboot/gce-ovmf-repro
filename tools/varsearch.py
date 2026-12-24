@@ -585,6 +585,48 @@ def mut_commute(fn):
         yield (f"commute.{m.start()}", fn[:m.start()] + new + fn[m.end():], None)
 
 
+_FORIDX = re.compile(r"for \((?P<i>[A-Za-z_]\w*) = 0; (?P=i) < (?P<n>[^;]+?); (?P=i)\+\+\)\s*\{")
+
+
+def mut_pointerwalk(fn):
+    """Index loop -> running-pointer loop (lane6's G190 shape; SAFE: same elements, same ORDER, same
+    count). For `for (I = 0; I < N; I++)` whose body uses I ONLY as BASE[I] (one base array, I appearing
+    nowhere else in the function body), reuse I's declaration AS the pointer: change `TYPE I;` to
+    `__typeof__(&BASE[0]) I;`, the header to `for (I = BASE; I < BASE + (N); I++)`, and every BASE[I] to
+    *I. Line-neutral (declaration + header + uses rewritten, no line added). The image sometimes walks a
+    pointer where we index -- this reseats the index register as a pointer and drops the scaled-index
+    addressing. Skipped unless I is a simple local used solely as BASE[I]."""
+    b, _ = func_body_region(fn)
+    body = fn[b:]
+    for m in _FORIDX.finditer(fn):
+        i, n = m.group("i"), m.group("n").strip()
+        hdr_lo, hdr_hi = m.start() - b, m.end() - b     # the for-header's span in body coords
+        idx = list(re.finditer(rf"(?<![\w.])([A-Za-z_]\w*)\s*\[\s*{re.escape(i)}\s*\]", body))
+        bases = {g.group(1) for g in idx}
+        if len(bases) != 1 or not idx:
+            continue
+        base = bases.pop()
+        if base == i or base not in scope_names(fn):
+            continue
+        # I must appear ONLY inside BASE[I] in the body: strip the for-header and every BASE[I], then
+        # I must not occur anywhere else (else it is used as an index into another array / passed along).
+        rest = body[:hdr_lo] + body[hdr_hi:]
+        rest = re.sub(rf"(?<![\w.]){re.escape(base)}\s*\[\s*{re.escape(i)}\s*\]", "", rest)
+        rest = re.sub(rf"(?m)^\s+[A-Za-z_][\w ]*?\s+{re.escape(i)}\s*;\s*$", "", rest)  # drop I's own decl
+        if re.search(rf"(?<![\w.]){re.escape(i)}(?![\w])", rest):
+            continue
+        decl = re.compile(rf"(?m)^(?P<ind>\s+)(?P<ty>[A-Za-z_][\w ]*?)\s+{re.escape(i)}\s*;\s*$")
+        dm = decl.search(fn)
+        if not dm:
+            continue
+        new = fn
+        new = decl.sub(f"{dm.group('ind')}__typeof__(&{base}[0]) {i};", new, count=1)
+        new = new.replace(m.group(0), f"for ({i} = {base}; {i} < {base} + ({n}); {i}++) {{", 1)
+        new = re.sub(rf"(?<![\w.]){re.escape(base)}\s*\[\s*{re.escape(i)}\s*\]", f"*{i}", new)
+        if new != fn:
+            yield (f"ptrwalk.{i}.{base}", new, None)
+
+
 _ASSIGN_STMT = re.compile(r"^(?P<indent>\s*)(?P<lhs>[A-Za-z_]\w*)\s*=\s*(?P<rhs>[^;=][^;]*);\s*$")
 
 
@@ -753,7 +795,7 @@ WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign, "loopform
                    "moveassign": mut_moveassign, "splitvar": mut_splitvar, "castparam": mut_castparam,
                    "ternary": mut_ternary, "commute": mut_commute, "stmtswap": mut_stmtswap,
                    "debugargs": mut_debugargs,
-                   "funclinkage": mut_funclinkage}
+                   "funclinkage": mut_funclinkage, "pointerwalk": mut_pointerwalk}
 
 
 # ---------------------------------------------------------------- OPERATORS registry (beam driver API)
@@ -836,6 +878,7 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_assertblock), _op_from_whole(mut_moveassign, safe=False),
     _op_from_whole(mut_castparam, safe=False),
     _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap), _op_from_whole(mut_debugargs),
+    _op_from_whole(mut_pointerwalk),
     mut_earlyreturn,          # already yields (label, text)
     # mut_funclinkage is intentionally NOT in the beam: toggling the MEASURED function's own linkage
     # only changes its symbol/emission-ORDER (a full-build .text effect varbeam cannot see), not its
