@@ -47,6 +47,7 @@ The image has no symbols, and similarity-based pairing mis-places small or restr
 | `linemap.py MOD=...` | Every embedded `__LINE__`, target vs built, with the first divergence per function. |
 | `assertlines.py` | ASSERT call sites (file, line, expression) in a module; diff two modules. |
 | `linelogic.py FILE...` | Each line's logical `__LINE__` honouring `#line` directives; lists every ASSERT/DEBUG as physical vs image line and flags mismatches. Fast line-neutrality pre-check before a byte-compare build (lane2). |
+| `strdiff.py <fd> <outdir> [--all \| MOD...]` | Per DIFF module, the strings (ASCII and UTF-16 merged pools) present on only one side, target vs build, and near-pairs (edit distance <= 2). LLD content-sorts merged strings, so one stray space or missing `\n` moves the whole pool (LegacyBiosDxe G161). No normalization; 1-2 s for all modules (lane2). |
 | `autogenshift.py` / `autogensolve.py` | AutoGen.c line shift per module (reads the fresh AutoGen.c; fails loudly if stale), and a cross-module solve. |
 | `ctorlist.py` | Decodes a module's ProcessLibraryConstructorList call sequence (constructor order). Prefer it over `ctororder.py`, which mis-decodes some image cases. |
 | `fileversion.py` | Which upstream revision of a source file the target was built from, by its ASSERT lines. |
@@ -79,6 +80,7 @@ in the translation unit).
 
 `fdlayout.py` (FV and FFS layout), `fvscan.py` (modules and build paths), `ffscompare.py` (file-by-file
 FFS comparison), `fvreassemble.py` (rebuild an FV from the target's own FFS files), `extract-modules.py`
+| `endorsement.py FILE.signed...` | Decodes a GCE firmware endorsement (`<sha384>.fd.signed` in the bucket): build time, Google internal CL, firmware SHA-384, SNP/TDX measurement sets. The commit field is empty in every published image. |
 / `extract-guid.py` / `extract-blobs.py` (pull modules out of the .fd), `hashcheck.py`,
 `baseline-build.py` / `baseline-override.py` (the exact-hash baseline mechanism), `pcddb.py` /
 `pcdslots.py` / `pcdusers.py` (dynamic PCD databases and users).

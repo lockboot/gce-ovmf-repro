@@ -127,12 +127,16 @@ Extraction for reference: `python3 -I tools/extract-blobs.py <image.fd> <dir>` w
 ## Provenance
 
 Downloaded from Google's public transparency bucket `gs://gce_tcb_integrity/ovmf_x64_csm/`
-(https, no auth). The name is the SHA-384 the firmware is endorsed under.
+(https, no auth). The name is the SHA-384 the firmware is endorsed under. Build time and Google's internal
+changelist (CL) come from each image's endorsement, `<name>.fd.signed` (`python3 -I tools/endorsement.py`);
+the endorsement's commit field is empty in all 47 published images, so the CL is the only source
+identifier. Nearest earlier release: `ccbdef3b...` (built 2026-07-24, CL 953203955), whose .text is
+identical to the TDX target's in 74 of 117 modules.
 
-| File | Booted under | Bucket object |
-|---|---|---|
-| `images/gce-ovmf-snp-3cf4e1fe.fd` | n2d SEV-SNP (our 2026-11 capture) | `3cf4e1fe...b34b3b3.fd` |
-| `images/gce-ovmf-tdx-624ac419.fd` | c3 (Shielded and TDX; our c3 captures) | `624ac419...4b280fb1.fd` |
+| File | Booted under | Bucket object | Built (endorsement) | Google CL |
+|---|---|---|---|---|
+| `images/gce-ovmf-snp-3cf4e1fe.fd` | n2d SEV-SNP (our 2026-11 capture) | `3cf4e1fe...b34b3b3.fd` | 2026-10-16T22:14:59Z | 1001116247 |
+| `images/gce-ovmf-tdx-624ac419.fd` | c3 (Shielded and TDX; our c3 captures) | `624ac419...4b280fb1.fd` | 2026-07-31T09:52:02Z | 957008435 |
 | `images/svsm/*.igvm` | SNP + SVSM (ephemeral vTPM) | `ovmf_x64_csm/svsm/<meas>.igvm` |
 
 The two `.fd` are different releases but structurally identical: same 117 modules, each carrying both the

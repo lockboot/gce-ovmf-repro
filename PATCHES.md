@@ -4,7 +4,8 @@ Every change applied on top of upstream edk2 to reproduce the GCE firmware, with
 binary evidence for it. One entry per logical change. Keep this in step with the `goog-repro` branch
 in `./edk2`; when an entry changes status, update it here in the same step.
 
-**Target:** `images/gce-ovmf-tdx-624ac419.fd` (build hash `eeea154c3ea9f6621a3a6be172c940339747`).
+**Target:** `images/gce-ovmf-tdx-624ac419.fd` (build hash `eeea154c3ea9f6621a3a6be172c940339747`; built
+2026-07-31T09:52:02Z, Google internal CL 957008435, per its endorsement; `tools/endorsement.py`).
 **Base:** `edk2-stable202302` = `f80f052277c88a67c55e107b550f504eeea947d3`.
 **Toolchain (pinned):** LLVM trunk, Chromium snapshot `clang-llvmorg-24-init-211-g4584a648-1`
 (2026-07-17; 24-init-455 equivalent, see Toolchain findings); NASM 3.01 (3.00-3.02
