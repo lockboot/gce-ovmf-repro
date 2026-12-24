@@ -238,11 +238,15 @@ def main():
     ap.add_argument("--unsafe", action="store_true",
                     help="also compose non-behaviour-preserving operators (results are LEADS, never fixes)")
     ap.add_argument("--max-cand", type=int, default=240, help="candidate cap per generation")
+    ap.add_argument("--no-recapture", action="store_true",
+                    help="reuse the cached capture instead of refreshing it against the current build")
     args = ap.parse_args()
 
     rules = set(r for r in args.rules.split(",") if r)
     tr = V.rng(args.target_range) if args.target_range else None
-    V.load_ctx(args.module, args.function, args.snap, tr, False)
+    # Recapture by default so the single-TU baseline matches the CURRENT build/image; a stale ctx
+    # makes the _orig GATE differ and every d-ins unreliable.
+    V.load_ctx(args.module, args.function, args.snap, tr, not args.no_recapture)
     cdir = V.ctx_dir(args.module, args.function)
     base = open(os.path.join(cdir, "source.c"), newline="").read().replace("\r\n", "\n")
     sfunc = args.source_func or args.function
