@@ -56,7 +56,7 @@ Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools
 <!-- progress:end -->
 
 <!-- metrics:begin -->
-Not yet byte-identical: 12 modules, **360412** differing bytes (-103898), **21** of 3547 functions not exact (-1), **2698** of 3547 in place (-348), order 99.6% (as of 2026-12-24T19:45Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
+Not yet byte-identical: 12 modules, **360380** differing bytes (-32), **21** of 3547 functions not exact (=), **2698** of 3547 in place (=), order 99.6% (as of 2026-12-24T19:48Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
 <!-- metrics:end -->
 
 **Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
