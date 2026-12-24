@@ -44,7 +44,7 @@ BdsDxe FallbackEmulationLib/CSV set, GSetup AddBootOption, and parts of QemuFwCf
 | SecurityStubDxe | 81827 | 300/305 | 5 fns (regalloc + crypt + Tcg2Measure*) |
 | Tcg2Dxe | 85660 | 369/370 | ShouldProcessHashExtendEvent + PvUefi + layout |
 | Tcg2Pei | 73619 | 324/326 | BuildNonHostInfo + ShouldProcessHashExtendEvent |
-| TdTcg2Dxe | 2159 | 178/178 | SPrintMarker jump table (8v5) + GUID spacing (fn-exact) |
+| TdTcg2Dxe | 0 | 178/178 | RESOLVED: IDENTICAL via G163 (one DEBUG string moved the content-sorted pool; the jump-table reading was wrong) |
 | TdxDxe | 14141 | 123/125 | TdxDxeEntryPoint (stack-colour) + SetMemorySharedOrPrivate |
 | UiApp | 141016 | 558/558 | .text->.rodata alignment + GUID/Protocol spacing (fn-exact) |
 
