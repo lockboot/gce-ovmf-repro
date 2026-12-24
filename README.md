@@ -47,8 +47,8 @@ evidence for every row: `PATCHES.md`.
 <!-- progress:begin -->
 ```
 ███████████████████████████████████▓▓▓▓▓
-█ byte-identical rebuild                      103 / 119  (87%)
-▓ built from source, not yet byte-identical    16 / 119  (13%)
+█ byte-identical rebuild                      104 / 119  (87%)
+▓ built from source, not yet byte-identical    15 / 119  (13%)
 ░ known behaviour gap (no source yet)           0 / 119  (0%)
 ```
 
@@ -56,7 +56,7 @@ Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools
 <!-- progress:end -->
 
 <!-- metrics:begin -->
-Not yet byte-identical: 16 modules, **735093** differing bytes (-88), **26** of 4594 functions not exact (=), **2709** of 4594 in place (=), order 99.1% (as of 2026-12-24T18:01Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
+Not yet byte-identical: 15 modules, **735091** differing bytes (-2), **26** of 4487 functions not exact (=), **2602** of 4487 in place (-107), order 99.1% (as of 2026-12-24T18:08Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
 <!-- metrics:end -->
 
 **Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
