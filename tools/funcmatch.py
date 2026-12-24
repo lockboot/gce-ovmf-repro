@@ -19,13 +19,23 @@ from asmdiff import norm  # noqa: E402
 SYM = re.compile(r"^\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+1\s+([A-Za-z_]\w*)$")
 
 
+INSEC = re.compile(r":\((\.[\w.$]+)\)\s*$")
+
+
 def funcs(mapfile):
+    """Sized symbols from code input sections only. The .text output section also holds merged
+    .rodata/.data input sections (PCDs, GUIDs, tables); those are not functions."""
     out = []
+    sec = ".text"
     for line in open(mapfile):
+        s = INSEC.search(line)
+        if s:
+            sec = s[1]
+            continue
         m = SYM.match(line)
         if m:
             addr, size, name = int(m[1], 16), int(m[2], 16), m[3]
-            if size:
+            if size and sec.startswith(".text"):
                 out.append((name, addr, size))
     return out
 
