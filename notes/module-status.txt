@@ -11,7 +11,6 @@ QemuFwCfgAcpiPlatform   source      G19 revs 3-7 (rev 7: out-of-line GetPciInfo 
 SecurityStubDxe         source      B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
 Tcg2Pei                 source      G44, G46 rev 3 (PEI gate), G35 (NonHostInfo); own code complete, residue PvUefiLib bytes and gate reg-choice (source/IR, open)
 TdxDxe                  source      G16 revs 1-5, U19/U20; 64 B short; residue TdxDxeEntryPoint register-choice differences (source/IR, open) and stack colouring (image spills Features0; every slot maps to an existing local; lane4)
-UiApp                   source      no Google change of its own
 Tcg2Dxe                 source      U23, G45, G46; real AmdSvsmLib as in the image (G47 rev 3), SVSM vTPM path live; residue PvUefiLib bytes; fw_cfg DMA path same as the image (the earlier 'no MemEncryptTdxIsEnabled' claim was a gapaudit mis-anchoring artifact: 8 IDENTICAL modules link the same QemuFwCfgDxeLib; lane3). Closure +290 is PvUefiLib (271-insn gap in the PvUefiGetFirmwareInfo region, lane5)
 PvUefiRuntimeDxe        source      G23 (thunk, Initialize order, runtime protocol with state machine and Commit gate, shared-mem base 0, EFIAPI helpers); the export path is inert in the image too (no writer of the count); residue: state kept as one struct in the image (.bss order, Export not constant-folded), layout (lane5)
 
