@@ -23,6 +23,14 @@ Mutation rules (each line-neutral unless marked):
 A hit is only a lead until it passes the full build + all-consumer exact-set check (varsearch rebuilds
 one TU in isolation; it does not prove the other consumers stay exact). The report says so.
 
+A type hit is a LEAD TO EXPLAIN, NOT a fix to apply blindly. A narrower type can lower d-ins while being
+semantically WRONG: e.g. retyping an encryption-mask or address local to INT32/UINT32 drops the high
+bits, and the TDX shared bit / SEV C-bit sits above bit 31, so the truncation would corrupt the mask
+even though the byte distance improved. A better byte match from a narrowing usually means the image
+treats that value differently (computed or loaded narrow at a use site, not a long-lived local of that
+type) -- reproduce the image's intent, do not just change the declaration. varsearch ranks by bytes; it
+does not understand semantics.
+
 Caveats:
   - Target range: inherited from variants.py's estimate (fnbyname). For a tiny or mis-paired function
     the estimate can be wrong (e.g. a 22-insn target window against a 477-insn function => sim ~0.02,
@@ -326,15 +334,35 @@ def mut_loopform(fn):
         yield (f"while.{m.start()}", new, None)
 
 
+def scope_names(fn):
+    """Identifiers declared in the function: parameters + local variables (scalars and pointers)."""
+    names = set()
+    b, _ = func_body_region(fn)
+    sig = fn[:fn.index("(", 0)] if "(" in fn else ""
+    params = fn[fn.index("(") + 1: b]
+    for m in re.finditer(r"(?:IN|OUT|IN OUT|OPTIONAL|\s)*[A-Za-z_]\w*\s+\*?\s*(?P<name>[A-Za-z_]\w*)\s*[,)]",
+                         params):
+        names.add(m.group("name"))
+    for i, line in enumerate(fn.split("\n")):
+        dm = re.match(r"^\s+[A-Za-z_][A-Za-z0-9_]*\s+\*?\s*(?P<name>[A-Za-z_]\w*)\s*(?:;|=|\[)", line)
+        if dm and dm.group("name") not in ("return", "if", "for", "while", "do", "switch"):
+            names.add(dm.group("name"))
+    return names
+
+
 def mut_cachedptr(fn):
     """Cache a repeated array base in a local pointer (the PvUefiPortIOCall shape: the image hoists a
-    rip-relative table base into a register and indexes off it). For each identifier subscripted >=2x,
-    emit a variant that declares  __typeof__(&IDENT[0]) CachedIDENT;  assigns it IDENT at the top of
-    the body, and rewrites IDENT[...] to CachedIDENT[...]. NOT line-neutral (+2 lines)."""
+    rip-relative table base into a register and indexes off it). For each IN-SCOPE identifier (local or
+    parameter) subscripted >=2x and never written, emit a variant that declares
+    __typeof__(&IDENT[0]) CachedIDENT; assigns it IDENT at the top of the body, and rewrites IDENT[...]
+    to CachedIDENT[...]. NOT line-neutral (+2 lines). Only in-scope names are cached, so a struct
+    field (x->Field[..]) or a macro never produces an undeclared-identifier variant."""
     b, _ = func_body_region(fn)
+    scope = scope_names(fn)
     bases = {}
-    for m in re.finditer(r"(?<![\w.])(?P<id>[A-Za-z_]\w*)\s*\[", fn[b:]):
-        bases[m.group("id")] = bases.get(m.group("id"), 0) + 1
+    for m in re.finditer(r"(?<![\w.>])(?P<id>[A-Za-z_]\w*)\s*\[", fn[b:]):
+        if m.group("id") in scope:
+            bases[m.group("id")] = bases.get(m.group("id"), 0) + 1
     for name, n in sorted(bases.items(), key=lambda kv: -kv[1]):
         if n < 2:
             continue
@@ -352,9 +380,38 @@ def mut_cachedptr(fn):
         yield (f"cacheptr.{name}", "\n".join(lines), None)
 
 
+def mut_uncache(fn):
+    """Inverse of cachedptr: a local that is assigned a struct-field expression once and then read is
+    a cached copy; replace its reads with the field access itself and drop the copy, so the field is
+    re-loaded at each use (the image sometimes reloads a field after a call where we reuse a cached
+    register). NOT line-neutral (-2 lines). The compile gate rejects any variant this mis-forms."""
+    lines = fn.split("\n")
+    for i, line in enumerate(lines):
+        am = re.match(r"^\s*(?P<name>[A-Za-z_]\w*)\s*=\s*(?P<expr>[A-Za-z_][\w.>()\[\] -]*?(?:->|\.)"
+                      r"[A-Za-z_]\w*(?:\[[^\]]*\])?)\s*;\s*$", line)
+        if not am:
+            continue
+        name, expr = am.group("name"), am.group("expr").strip()
+        if name not in scope_names(fn):
+            continue
+        if len(re.findall(rf"(?<![\w.]){re.escape(name)}\s*=(?!=)", fn)) != 1:   # assigned exactly once
+            continue
+        if re.search(rf"&\s*{re.escape(name)}\b", fn):                            # not address-taken
+            continue
+        decl = re.compile(rf"^\s+[A-Za-z_][\w ]*?\*?\s*{re.escape(name)}\s*;\s*$")
+        if not any(decl.match(l) for l in lines):
+            continue
+        out = []
+        for j, l in enumerate(lines):
+            if j == i or decl.match(l):
+                continue
+            out.append(re.sub(rf"(?<![\w.]){re.escape(name)}(?![\w])", f"({expr})", l))
+        yield (f"uncache.{name}", "\n".join(out), None)
+
+
 # whole-text single mutators (yield (tag, text, None)); not composed into pairs
 WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign,
-                   "loopform": mut_loopform, "cachedptr": mut_cachedptr}
+                   "loopform": mut_loopform, "cachedptr": mut_cachedptr, "uncache": mut_uncache}
 
 
 # ---------------------------------------------------------------- whole-text mutations (not composed)
@@ -464,11 +521,14 @@ def main():
     ap.add_argument("--snap", default=V.SNAP)
     ap.add_argument("--target-range", default=None)
     ap.add_argument("--rules", default="types,ptypes,declorder,static,condorder,assert,eqsucc,"
-                                       "earlyreturn,cpupause,initassign,loopform,cachedptr")
+                                       "earlyreturn,cpupause,initassign,loopform,cachedptr,uncache")
     ap.add_argument("--top", type=int, default=6, help="best singles to pair")
     ap.add_argument("--max-pairs", type=int, default=60)
     ap.add_argument("--singles-only", action="store_true")
     ap.add_argument("--no-cpupause", action="store_true")
+    ap.add_argument("--source-func", default=None,
+                    help="mutate THIS function's source but measure <function> (for a divergence that "
+                         "lives in an inlined static callee with no symbol of its own)")
     args = ap.parse_args()
     rules = set(args.rules.split(","))
     tr = V.rng(args.target_range) if args.target_range else None
@@ -479,18 +539,26 @@ def main():
     # function is mis-paired; ask fnbound --callgraph (lane4's locator) for the real entry.
     if tr is None and meta.get("target_range") and meta.get("built_size"):
         ts, te = meta["target_range"]
-        if (te - ts) * 2 < meta["built_size"]:
-            tr = _callgraph_range(args.module, args.function, meta["built_size"])
+        span, bsz = te - ts, meta["built_size"]
+        if span * 2 < bsz or span > bsz * 2:   # estimate off by >2x in either direction = mis-paired
+            tr = _callgraph_range(args.module, args.function, bsz)
             if tr:
-                print(f"# target-range auto-fallback: fnbyname estimate {te - ts:#x} < half of our "
-                      f"{meta['built_size']:#x}; fnbound --callgraph -> {tr[0]:#x}-{tr[1]:#x}")
+                print(f"# target-range auto-fallback: fnbyname estimate {span:#x} vs our {bsz:#x} "
+                      f"(>2x off); fnbound --callgraph -> {tr[0]:#x}-{tr[1]:#x}")
                 meta = V.load_ctx(args.module, args.function, args.snap, tr, True)
     cdir = V.ctx_dir(args.module, args.function)
     base = open(os.path.join(cdir, "source.c"), newline="").read().replace("\r\n", "\n")
-    s, e = V.function_span(base, args.function)
+    sfunc = args.source_func or args.function
+    s, e = V.function_span(base, sfunc)
     fn = base[s:e]
 
+    def materialize(text):
+        # when mutating an inlined callee, emit a whole-file variant (base with the callee's span
+        # replaced) so variants.run compiles the file and still measures <function>'s bytes.
+        return (base[:s] + text + base[e:]) if sfunc != args.function else text
+
     singles, subs = gen_singles(fn, rules, not args.no_cpupause)
+    singles = {t: materialize(v) for t, v in singles.items()}
     print(f"# {args.module}.{args.function}: {len(singles)} single mutations "
           f"({len(subs)} composable) from rules {sorted(rules)}")
     if not singles:
@@ -502,6 +570,10 @@ def main():
     best = rows[0] if rows else None
     print(f"\n# SINGLES best: {best['tag'] if best else '-'} "
           f"(d-ins {best['dins'] if best else '-'}, sim {best['sim'] if best else '-'})")
+    if best and best["tag"].startswith(("type.", "ptype.")) and not best["bytes"]:
+        print("#   NOTE: a type hit is a lead to EXPLAIN, not a fix to apply blindly -- a narrowing "
+              "can lower d-ins yet be semantically wrong (e.g. truncating an address/encryption mask). "
+              "Reproduce the image's intent at the use site; verify semantics before committing.")
     hit = next((r for r in rows if r["bytes"]), None)
     if hit:
         print(f"\n*** BYTES-EXACT HIT (single): {hit['tag']} ***")
@@ -516,7 +588,7 @@ def main():
     for a, b in itertools.combinations(top, 2):
         text = apply_sub(fn, [subs[a], subs[b]])
         if text and text != fn:
-            pairs[f"{a}__{b}"] = text
+            pairs[f"{a}__{b}"] = materialize(text)
         if len(pairs) >= args.max_pairs:
             break
     if not pairs:
