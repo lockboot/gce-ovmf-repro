@@ -1,0 +1,94 @@
+# tools/
+
+Scripts for reproducing GCE's OVMF byte for byte. There are many; this page lists the ones worth
+reaching for first, grouped by the job, with the specialised or historical ones at the end.
+Run everything from the repository root. Most module arguments accept `Name` or, for the
+duplicated CPU modules, `Name@GUID8` (the first 8 hex digits of the FILE_GUID).
+
+## Start here: the everyday loop
+
+| Tool | What it does |
+|---|---|
+| `make baseline` / `make compare` | Build, check the exact-hash baseline, and classify every module IDENTICAL / REBASED / DIFF (`compare.py`). REBASED means identical once relocated to the image's XIP address; the annotation shows the firmware-volume placement delta. |
+| `make metrics` (`metrics.py`) | Differing bytes and non-exact functions per DIFF module, history in `notes/metrics.csv`. The function count is the main progress measure; differing bytes are noisy (any size change shifts every later address). |
+| `make progress` (`progress.py`) | Regenerates the README progress bars from the compare output and `notes/module-status.txt`. |
+| `make fnmatch MOD=...` (`funcmatch.py`) | Per-function exact / similarity list for one module. Counts only code input sections. **Masks call targets and rip displacements**, so "exact" means the instruction stream matches, not that it calls the same callee (see `calltargets.py`). |
+| `verify-lead.py <Mod> <fn>` | One-command check of a single function: correct bounds, verdict (PRESENT-AND-EXACT, LAYOUT-ONLY, REGALLOC, CODE-DIFF, MIS-PAIRED). Re-run `make fnmatch` first so it isn't stale. |
+
+## Find the real function in the stripped image
+
+The image has no symbols, and similarity-based pairing mis-places small or restructured functions.
+
+| Tool | What it does |
+|---|---|
+| `fnbound.py MOD=... [--callgraph <fn>]` | Splits the target's .text into real functions. `--callgraph` locates one function by call targets, exact-function anchors and its callers: the most reliable locator. |
+| `fnlint.py` | Flags mis-paired target/built functions. |
+| `copyresolve.py` / `extract-module-guid.py` | Resolve and extract the right copy of a duplicated module (CpuMpPei, CpuDxe) by FILE_GUID. Never use `$OUT/<Name>.map` for those: it is one copy's map only. |
+| `hlil.py` | Navigate a Binary Ninja HLIL export (`work/hlil-export/`). HLIL drops some calls and names base+offset accesses as globals; check the disassembly. |
+
+## Diagnose why a function is not exact
+
+| Tool | What it does |
+|---|---|
+| `variants.py` | Compiles C variants of one function exactly as the build does and ranks them against the image. The authoritative per-function gate (`d-ins 0` = byte-exact). |
+| `varsearch.py` | Automated mutation search on top of `variants.py` (types, declaration order, condition order, assert form, status polarity, early return, linkage, cached pointer/uncache, loop form, split variable, callee-cast narrowing), singles then pairs. Treat any non-exact improvement as a hypothesis to check against the image. |
+| `formscan.py` | Scans non-exact functions for ASSERT_EFI_ERROR vs ASSERT form, `== EFI_SUCCESS` vs `EFI_ERROR` polarity, and permuted parameter order. |
+| `convscan.py` | Infers each callee's calling convention from how the image's call sites treat it (what survives the call, shadow space). A mismatch between image and source was the cause of many "register-only" differences. |
+| `calltargets.py` | Finds exact functions whose calls resolve to a different callee in the image. Cross-check any hit against an IDENTICAL module before acting (pairing can be fooled by duplicate bodies). |
+| `irspike.sh` | Dumps optimised IR, pre-register-allocation MIR and disassembly for one function with the module's own flags. Useful when the frame size or stack objects differ. |
+| `shapediff.py` / `shaperank.py` / `shapeset.py` | Register- and offset-masked diffs of one function. |
+| `gapaudit.py` | Does the target contain instructions we have no source for? |
+| `builderr.sh <log>` | Shows the real compiler error behind a quiet build failure. |
+
+## Line numbers and AutoGen
+
+| Tool | What it does |
+|---|---|
+| `linemap.py MOD=...` | Every embedded `__LINE__`, target vs built, with the first divergence per function. |
+| `assertlines.py` | ASSERT call sites (file, line, expression) in a module; diff two modules. |
+| `autogenshift.py` / `autogensolve.py` | AutoGen.c line shift per module (reads the fresh AutoGen.c; fails loudly if stale), and a cross-module solve. |
+| `ctorlist.py` | Decodes a module's ProcessLibraryConstructorList call sequence (constructor order). Prefer it over `ctororder.py`, which mis-decodes some image cases. |
+| `fileversion.py` | Which upstream revision of a source file the target was built from, by its ASSERT lines. |
+
+Levers that these feed: image-proven `(placeholder, ours)` lines, labelled `#line` directive pairs,
+and the per-module AutoGen blank-line trim table in BaseTools (`ModuleAutoGen.py`).
+
+## Function order, link order and data layout
+
+| Tool | What it does |
+|---|---|
+| `targetorder.py` | Reconstructs the target's .text function order from the exact functions and reports order agreement and movers by library/object. Excludes functions under 5 instructions and data, so 100% does not guarantee a flip. |
+| `gapwalk.py` | Compares the gaps between consecutive placeable functions (tiny stubs, padding, our symbols per gap, including size-0 NASM symbols). Finds misplaced tiny functions and duplicate or missing ones. |
+| `relink.py` | Re-runs only one module's final link with a controlled input list (`--front`, `--lst`, `--ldreplace`), to a sandbox. |
+| `genorder.py` | Real library link order from each module's genmake output. |
+
+Levers: the per-module override table in BaseTools (`WorkspaceCommon.py`, B-rows in PATCHES),
+INF `[Sources]` order, and definition position within a .c (LLVM orders functions by first reference
+in the translation unit).
+
+## Lane and integrator workflow
+
+| Tool | What it does |
+|---|---|
+| `merge-lane.sh <sha>...` | Integrator merge onto goog-repro with the charter's pre-checks, baseline, compare and no-loss check. Only record PATCHES rows after it prints `MERGED (no loss)`. |
+| `resync-lane.sh <laneDir> <branch>` | Resets a lane to the live goog-repro tip, copies tools and Makefile from main, regenerates Conf, builds clean, and prints MATCH/MISMATCH against main. |
+| `new-lane.sh <name>` | Creates a lane workspace from local disk. |
+
+## Firmware image utilities
+
+`fdlayout.py` (FV and FFS layout), `fvscan.py` (modules and build paths), `ffscompare.py` (file-by-file
+FFS comparison), `fvreassemble.py` (rebuild an FV from the target's own FFS files), `extract-modules.py`
+/ `extract-guid.py` / `extract-blobs.py` (pull modules out of the .fd), `hashcheck.py`,
+`baseline-build.py` / `baseline-override.py` (the exact-hash baseline mechanism), `pcddb.py` /
+`pcdslots.py` / `pcdusers.py` (dynamic PCD databases and users).
+
+## Specialised or historical
+
+`funcorder.py` and `liborder.py` / `liborder-search.py` / `libsearch.py` (earlier library-order
+experiments; `liborder.py` does not reproduce BaseTools' order exactly, so build and compare instead),
+`fnbyname.py` (mis-bounds some targets; prefer `fnbound.py`), `fndiff.sh`, `dupfnmatch.sh` (superseded by
+`copyresolve.py`), `clang-sweep.sh` (build one module with several compilers), `module-matrix.sh`,
+`fwcfg-iter.sh` (QemuFwCfgAcpiPlatform iteration).
+
+Notes: `fntools.md` (function-tool reference), `reconstruct-module.md` (method for a module from
+scratch), `gsetup-recon.md`, `pvuefi-recon.md`.
