@@ -242,9 +242,23 @@ def mut_ptypes(fn):
             yield (f"ptype.{m.group('name')}.{nt}", head + params.replace(seg, new, 1) + fn[b:], None)
 
 
+def mut_deadstore(fn):
+    """Drop a declaration's initialiser: TYPE Name = Expr; -> TYPE Name;  Line-neutral. If the
+    initialiser was live, the variant fails -Wuninitialized (compile gate rejects it); if it was a
+    dead store (Name reassigned before use), the variant is valid and often unlocks a declaration-order
+    change (lane4's BmEnumerateBootOptions: decl order only took effect once the dead init was gone)."""
+    lines = fn.split("\n")
+    for i, m in decl_lines(fn):
+        line = lines[i]
+        im = re.match(r"^(?P<decl>\s*[A-Za-z_][A-Za-z0-9_ ]*?\*?\s*[A-Za-z_]\w*)\s*=\s*[^;]+;\s*$", line)
+        if im:
+            yield (f"deadinit.{m.group('name')}", line, im.group("decl").rstrip() + ";")
+
+
 SUBSTRING_RULES = {
     "types": mut_types, "declorder": mut_declorder, "static": mut_static,
     "condorder": mut_condorder, "assert": mut_assert, "eqsucc": mut_eqsucc,
+    "deadstore": mut_deadstore,
 }
 _INIT_DECL = re.compile(r"^(?P<indent>\s+)(?P<decl>[A-Za-z_][A-Za-z0-9_ ]*?\s+\*?(?P<name>[A-Za-z_]\w*))"
                         r"\s*=\s*(?P<expr>[^;]+);\s*$")
@@ -404,6 +418,71 @@ def mut_assertblock(fn):
         yield (f"assertexpand.{m.start()}", fn[:m.start()] + repl + fn[m.end():], None)
 
 
+def _local_types(fn):
+    """{name: declared-type-string} for locals (scalars and pointers)."""
+    out = {}
+    b, _ = func_body_region(fn)
+    for line in fn[fn.index("(") + 1:b].split(",") + fn[b:].split("\n"):
+        dm = re.match(r"^\s*(?:IN|OUT|IN OUT|OPTIONAL|\s)*(?P<type>[A-Za-z_]\w*)\s+(?P<ptr>\*?)\s*"
+                      r"(?P<name>[A-Za-z_]\w*)\s*(?:;|=|\[|,|\)|$)", line)
+        if dm and dm.group("type") not in ("return", "if", "for", "while", "do", "switch", "sizeof"):
+            out[dm.group("name")] = dm.group("type") + (" *" if dm.group("ptr") else "")
+    return out
+
+
+def mut_splitvar(fn):
+    """Introduce a SECOND variable initialised from an existing local and route the uses from a chosen
+    point onward through it (the image sometimes keeps two live copies of a value -- e.g. a 32-bit and a
+    widened copy of a size -- in separate registers; lane4's PvUefiPortIOCall). For each in-scope local
+    used >=2x in the body, at a few use-boundaries, declare a copy (same type, and for an integer local
+    also a UINT32 and a UINTN copy) and rewrite the later uses to it. NOT line-neutral (+1 decl)."""
+    lines = fn.split("\n")
+    end = _decl_block_end_line(fn) or (func_body_region(fn)[0] and fn[:func_body_region(fn)[0]].count("\n") + 1)
+    types = _local_types(fn)
+    for name in sorted(scope_names(fn)):
+        uses = [j for j in range(end, len(lines))
+                if re.search(rf"(?<![\w.]){re.escape(name)}\b", lines[j])
+                and not re.match(rf"^\s*{re.escape(name)}\s*=(?!=)", lines[j])]
+        if len(uses) < 2:
+            continue
+        t = types.get(name, "")
+        casts = [("", f"__typeof__({name})")]
+        if t in INT_TYPES:
+            casts += [("(UINT32)", "UINT32"), ("", "UINTN")]
+        for x in uses[1:][:3]:                        # split at the 2nd..4th use: Name stays live for
+            after = [j for j in uses if j >= x]        # the uses before x, the copy carries those from x
+            indent = re.match(r"\s*", lines[x]).group(0)
+            for cast, decl in casts:
+                nb = f"{name}2"
+                out = lines[:]
+                for j in after:
+                    out[j] = re.sub(rf"(?<![\w.]){re.escape(name)}(?![\w])", nb, out[j])
+                out.insert(x, f"{indent}{decl} {nb} = {cast}{name};")
+                yield (f"splitvar.{name}.{x}.{decl.split('(')[0].strip() or 'same'}", "\n".join(out), None)
+
+
+def mut_moveassign(fn):
+    """Move a straight-line local assignment down to just before the first use of that local
+    (lane3/PeiCore: an assignment's placement relative to a DEBUG/macro changes whether the load is
+    scheduled before or after the macro's internal checks). Line-neutral (the line is relocated). The
+    compile gate rejects a move past code that redefines the assignment's inputs."""
+    lines = fn.split("\n")
+    for i, line in enumerate(lines):
+        am = re.match(r"^(?P<indent>\s*)(?P<name>[A-Za-z_]\w*)\s*=\s*[^;=][^;]*;\s*$", line)
+        if not am:
+            continue
+        name = am.group("name")
+        for j in range(i + 1, len(lines)):
+            s = lines[j]
+            if re.match(rf"^\s*{re.escape(name)}\s*=(?!=)", s):     # reassigned before use: can't move
+                break
+            if re.search(rf"(?<![\w.]){re.escape(name)}\b", s):     # first use of the value
+                if j > i + 1 and ("{" not in "".join(lines[i + 1:j]) and "}" not in "".join(lines[i + 1:j])):
+                    out = lines[:i] + lines[i + 1:j] + [line] + lines[j:]
+                    yield (f"moveassign.{name}.{j}", "\n".join(out), None)
+                break
+
+
 def mut_uncache(fn):
     """Inverse of cachedptr: a local that is assigned a struct-field expression once and then read is
     a cached copy; replace its reads with the field access itself and drop the copy, so the field is
@@ -435,7 +514,8 @@ def mut_uncache(fn):
 
 # whole-text single mutators (yield (tag, text, None)); not composed into pairs
 WHOLETEXT_RULES = {"ptypes": mut_ptypes, "initassign": mut_initassign, "loopform": mut_loopform,
-                   "cachedptr": mut_cachedptr, "uncache": mut_uncache, "assertblock": mut_assertblock}
+                   "cachedptr": mut_cachedptr, "uncache": mut_uncache, "assertblock": mut_assertblock,
+                   "moveassign": mut_moveassign, "splitvar": mut_splitvar}
 
 
 # ---------------------------------------------------------------- whole-text mutations (not composed)
@@ -546,7 +626,7 @@ def main():
     ap.add_argument("--target-range", default=None)
     ap.add_argument("--rules", default="types,ptypes,declorder,static,condorder,assert,eqsucc,"
                                        "earlyreturn,cpupause,initassign,loopform,cachedptr,uncache,"
-                                       "assertblock")
+                                       "assertblock,deadstore,moveassign,splitvar")
     ap.add_argument("--top", type=int, default=6, help="best singles to pair")
     ap.add_argument("--max-pairs", type=int, default=60)
     ap.add_argument("--singles-only", action="store_true")
@@ -613,8 +693,17 @@ def main():
 
     # pairs of the best composable singles
     top = [r["tag"] for r in rows if r["tag"] in subs][:args.top]
+    combos = list(itertools.combinations(top, 2))
+    # cross-category: dead-store removal x declaration order, included even when each is individually
+    # neutral (lane4: decl order only took effect once the dead initialiser was removed).
+    ds = [t for t in subs if t.startswith("deadinit.")]
+    do = [t for t in subs if t.startswith("declswap.")]
+    for a in ds:
+        for b in do:
+            if (a, b) not in combos and (b, a) not in combos:
+                combos.append((a, b))
     pairs = {}
-    for a, b in itertools.combinations(top, 2):
+    for a, b in combos:
         text = apply_sub(fn, [subs[a], subs[b]])
         if text and text != fn:
             pairs[f"{a}__{b}"] = materialize(text)
