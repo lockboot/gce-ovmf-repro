@@ -26,6 +26,5 @@ PvUefiRuntimeDxe        source      G23 (thunk, Initialize order, runtime protoc
 
 AmdSevDxe               source      G70 revs 1-2, G41 rev 2, SNP page-state (G47 rev 2); every image own-code instruction placed, AmdSevDxeOnEndOfDxe exact; residue AllowUnacceptedMemory (3,0) argument thunk, register allocation, PvUefiLib bytes
 SecMain                 source      U41 SNP VMPL0 gate restored; instruction-complete, remaining diff is library order (lane5)
-CpuMpPei@EDADEB9D       source      multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
 CpuDxe@1A1E4886         source      multi-processor copy; SVSM VMSA/AP create via AmdSvsmLib (U43-U50, G47); U65/U66 rev 2 SEV-SNP VMSA allocation/reuse as in the image, SevSnpCreateAP matches; residue SevSnpCreateSaveArea register allocation, library order
 IoMmuDxe                source      SNP page-state via the real AmdSvsmLib (U60-U63, G47 rev 2); gapaudit +44, library bytes
