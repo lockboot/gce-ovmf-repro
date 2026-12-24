@@ -42,6 +42,8 @@ for c in "$@"; do
   # Per-file checks.
   while read -r ins del path; do
     [ "$ins" = "-" ] && continue
+    # A deleted file is an intended removal, not a rewrite.
+    $E cat-file -e "$sha:$path" 2>/dev/null || continue
     old_lines=$($E show "$sha~1:$path" 2>/dev/null | wc -l)
     if [ "$old_lines" -gt 0 ] && [ $((ins + del)) -gt 40 ] && [ $((del * 2)) -gt "$old_lines" ]; then
       bad "$path: looks like a whole-file rewrite (+$ins/-$del of $old_lines lines)"
