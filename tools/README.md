@@ -81,6 +81,7 @@ in the translation unit).
 `fdlayout.py` (FV and FFS layout), `fvscan.py` (modules and build paths), `ffscompare.py` (file-by-file
 FFS comparison), `fvreassemble.py` (rebuild an FV from the target's own FFS files), `extract-modules.py`
 | `endorsement.py FILE.signed...` | Decodes a GCE firmware endorsement (`<sha384>.fd.signed` in the bucket): build time, Google internal CL, firmware SHA-384, SNP/TDX measurement sets. The commit field is empty in every published image. |
+| `reldiff.py <A.fd> <B.fd> <workdir> [--all \| MOD...]` | Classifies what changed between two Google release images per module: ASSERT `__LINE__` shifts, string changes (the per-build `/build/work/<hex>/` path normalized out), code changes, or layout/rebase only. Target vs the week-older ccbdef3b: 18 code changes (network stack, DxeCore, Tcg2Dxe...), 24 identical apart from the build path, no PvUefiLib changes (lane2; notes in work/lane2/notes/release-diff-ccbdef3b.md). |
 / `extract-guid.py` / `extract-blobs.py` (pull modules out of the .fd), `hashcheck.py`,
 `baseline-build.py` / `baseline-override.py` (the exact-hash baseline mechanism), `pcddb.py` /
 `pcdslots.py` / `pcdusers.py` (dynamic PCD databases and users).
