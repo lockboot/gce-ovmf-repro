@@ -78,6 +78,21 @@ Pass `--target-range` (hex, from fnbound/verify-lead) whenever the auto-estimate
 not match the function's instruction count (a wrong window corrupts the ranking, not the byte GATE).
 Run a per-function sweep as a background job; the GATE line proves the harness reproduces our build.
 
+**TRUST A SWEEP ONLY WHEN ITS GATE SAYS `EXACT`.** The gate compiles `_orig` (the unmodified snapshot
+source) and checks its function bytes equal the real build's. If it prints `DIFFERENT`, the captured
+compile context is stale or unfaithful (e.g. it predates a rebase) and every d-ins/sim is meaningless
+-- recapture (varbeam recaptures by default; `--no-recapture` opts out) and rerun until the gate is
+EXACT before acting on any result.
+
+**Most common GATE-FAILED cause: a STALE build object.** If you edited the function, then reverted
+the edit with `git checkout` WITHOUT rebuilding, `out/.../X.efi` and the module's `.obj` still hold the
+experimental code while the source is clean -- recapture snapshots that stale object, so the gate shows
+the whole function "DIFFERENT" (its byte count ~= the function size). Fix: rebuild the module
+(`make build MODULE=<inf>`) so the object matches the current source, THEN run the sweep. (Verified: a
+reverted GetBootInfo experiment left BdsDxe's object stale -> GATE FAILED 791 bytes; a plain rebuild
+made it EXACT. A sibling function untouched by the experiment gated EXACT throughout, which is how you
+tell a stale-object failure from a genuine capture/flag bug.)
+
 ## Capture staleness (variants.capture will REFUSE a stale object)
 
 The #1 cause of a spurious `GATE FAILED` is a STALE build object: a source edited + built then
