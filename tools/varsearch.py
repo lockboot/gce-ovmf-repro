@@ -570,6 +570,17 @@ def mut_commute(fn):
     Simple operands only (ident/member/index/cast/number); shift operators <<,>> are guarded out."""
     for m in _RELOP.finditer(fn):
         l, op, r = m.group("l").strip(), m.group("op"), m.group("r").strip()
+        # guard against a match that over/under-ran a cast/call/grouping paren (lane5 saw commute emit
+        # invalid C): both operands must be non-empty and balanced in () and [], and neither may contain
+        # a top-level operator/comma that would mean we split a larger expression at the wrong token.
+        if not l or not r:
+            continue
+        if l.count("(") != l.count(")") or r.count("(") != r.count(")"):
+            continue
+        if l.count("[") != l.count("]") or r.count("[") != r.count("]"):
+            continue
+        if any(bad in l or bad in r for bad in (",", ";", "?", "&&", "||")):
+            continue
         new = f"{r} {_REL_FLIP[op]} {l}"
         yield (f"commute.{m.start()}", fn[:m.start()] + new + fn[m.end():], None)
 
