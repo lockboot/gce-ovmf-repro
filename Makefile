@@ -117,18 +117,30 @@ genmake: basetools blobs
 compare:
 	python3 -I tools/compare.py $(TARGET_FD) $(OUT)
 
+# Build tree the compiler writes to (X64 outputs, FV/Ffs per-copy maps).
+BUILDROOT := edk2/Build/OvmfX64/DEBUG_CLANGDWARF
+
+# MOD is a base name (Tcg2Pei) or a compare.py duplicate copy (CpuMpPei@EDADEB9D). copyresolve
+# maps either to the built artifact basename and the matching per-copy .map; a copy's target is
+# extracted by FFS GUID (extract-module-guid.py) since extract-modules.py overwrites duplicates.
 asmdiff:
-	mkdir -p $(OUT)/diff/tgt
-	python3 -I tools/extract-modules.py $(TARGET_FD) $(OUT)/diff/tgt $(MOD) >/dev/null
-	docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR)/$(OUT):/o $(IMAGE) bash -c '\
-		llvm-objdump -d --no-show-raw-insn /o/diff/tgt/$(MOD).efi > /o/diff/$(MOD).tgt.s && \
-		llvm-objdump -d --no-show-raw-insn /o/$(MOD).efi > /o/diff/$(MOD).built.s'
-	python3 -I tools/asmdiff.py $(OUT)/diff/$(MOD).tgt.s $(OUT)/diff/$(MOD).built.s > $(OUT)/diff/$(MOD).diff
-	head -1 $(OUT)/diff/$(MOD).diff
+	@mkdir -p $(OUT)/diff/tgt
+	@eval "$$(python3 -I tools/copyresolve.py $(OUT) $(BUILDROOT) '$(MOD)')"; \
+	if [ "$$EXTRACT" = guid ]; then \
+		python3 -I tools/extract-module-guid.py $(TARGET_FD) $(OUT)/diff/tgt "$$TGTNAME" >/dev/null; \
+	else \
+		python3 -I tools/extract-modules.py $(TARGET_FD) $(OUT)/diff/tgt $(MOD) >/dev/null; \
+	fi; \
+	docker run --rm -u $(shell id -u):$(shell id -g) -v $(CURDIR)/$(OUT):/o $(IMAGE) bash -c "\
+		llvm-objdump -d --no-show-raw-insn /o/diff/tgt/$$TGTNAME.efi > /o/diff/$$BUILTEFI.tgt.s && \
+		llvm-objdump -d --no-show-raw-insn /o/$$BUILTEFI.efi > /o/diff/$$BUILTEFI.built.s"; \
+	python3 -I tools/asmdiff.py $(OUT)/diff/$$BUILTEFI.tgt.s $(OUT)/diff/$$BUILTEFI.built.s > $(OUT)/diff/$$BUILTEFI.diff; \
+	head -1 $(OUT)/diff/$$BUILTEFI.diff
 
 fnmatch: asmdiff
-	python3 -I tools/funcmatch.py $(OUT)/diff/$(MOD).tgt.s $(OUT)/diff/$(MOD).built.s $(OUT)/$(MOD).map > $(OUT)/diff/$(MOD).fn
-	tail -1 $(OUT)/diff/$(MOD).fn
+	@eval "$$(python3 -I tools/copyresolve.py $(OUT) $(BUILDROOT) '$(MOD)')"; \
+	python3 -I tools/funcmatch.py $(OUT)/diff/$$BUILTEFI.tgt.s $(OUT)/diff/$$BUILTEFI.built.s "$$MAP" > $(OUT)/diff/$$BUILTEFI.fn; \
+	tail -1 $(OUT)/diff/$$BUILTEFI.fn
 
 fetch-clang:
 	test -n "$(SNAP)"
