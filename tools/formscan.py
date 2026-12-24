@@ -15,6 +15,23 @@ FORM, so they can be fixed without reading each function by hand.
              where one side uses a ZF conditional and the other an SF conditional we flag it; our
              code can be switched to match (a polarity change is BEHAVIOUR -- describe it plainly).
 
+  Pattern 3  Parameter order / convention.  The from-scratch reconstructions (GooglePkg: PvUefiLib,
+             FallbackEmulationLib, PvUefiRuntime*, and the G-row modules) sometimes carry their
+             formal parameters in a different order than the image -- usually a permutation, now and
+             then a reversal -- because the original was transcribed from the call-site argument
+             loads in instruction order, or from a decompiler that numbers SysV args in MS order.
+             We fingerprint each INCOMING argument register by its FIRST concrete use in the body,
+             independent of which physical register it is later copied to: a protocol/indirect call
+             through `*OFF(%reg)` (token proto@OFF), a memory dereference `OFF(%reg)` at a struct
+             offset (mem@OFF), a store of 0 to `(%reg)` (out-pointer, store@OFF), or being handed to
+             a call in arg slot N (arg#N).  Reg-to-reg `movq` copies propagate the value; any other
+             write clears the register.  We compute the fingerprint map for the image window and for
+             our body, then look for a NON-IDENTITY permutation that makes the two agree -- that is a
+             wrong parameter order, and the permutation is the fix.  Convention (SysV rdi,rsi,rdx,rcx,
+             r8,r9 vs MS/EFIAPI rcx,rdx,r8,r9) is inferred from whether rdi/rsi are read as inputs.
+             Fix = reorder the signature + every call site + the null-check (to keep the branchless
+             pairing), callers and callees consistent, in one commit per group (e.g. G76/G115-G116).
+
 Pairing and the differing runs come from verify-lead (fnbound bounds + the masked-run anchor), so the
 scanner adds no new pairing logic.  A function flagged here is a CANDIDATE: confirm each fix with a
 full build + `make metrics` and an exact-set check, in order of how many modules it touches (printed).
@@ -123,6 +140,119 @@ def polarity_flags(nontrivial):
     return flags
 
 
+# ---------------------------------------------------------------- Pattern 3: parameter order
+
+ARG_SYSV = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+ARG_MS = ["rcx", "rdx", "r8", "r9"]
+_SUB = {
+    "eax": "rax", "ebx": "rbx", "ecx": "rcx", "edx": "rdx", "esi": "rsi", "edi": "rdi",
+    "ebp": "rbp", "esp": "rsp", "ax": "rax", "bx": "rbx", "cx": "rcx", "dx": "rdx",
+    "si": "rsi", "di": "rdi", "bp": "rbp", "sp": "rsp",
+    "al": "rax", "bl": "rbx", "cl": "rcx", "dl": "rdx", "sil": "rsi", "dil": "rdi",
+    "bpl": "rbp", "spl": "rsp", "ah": "rax", "bh": "rbx", "ch": "rcx", "dh": "rdx",
+}
+for _n in range(8, 16):
+    for _s in ("", "d", "w", "b"):
+        _SUB[f"r{_n}{_s}"] = f"r{_n}"
+CALLERSAVED = {"rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"}
+
+_MEM = re.compile(r"(-?0x[0-9a-f]+)?\(%(r[a-z0-9]+)(?:,%r[a-z0-9]+(?:,\d+)?)?\)")
+_PROTO = re.compile(r"call[a-z]*\s+\*(-?0x[0-9a-f]+)?\(%(r[a-z0-9]+)\)")
+_MOVRR = re.compile(r"^mov[a-z]?\s+%([a-z0-9]+),\s*%([a-z0-9]+)$")
+_STORE0 = re.compile(r"^(?:and[a-z]?\s+\$0x0|mov[a-z]?\s+\$0x0),\s*(-?0x[0-9a-f]+)?\(%(r[a-z0-9]+)\)$")
+_DSTREG = re.compile(r"%([a-z0-9]+)$")
+
+
+def _r(tok):
+    return _SUB.get(tok, tok)
+
+
+def convention(body):
+    """SysV if rdi or rsi is read as an input before being written; else MS (EFIAPI)."""
+    for a, mn, text in body[:24]:
+        for disp, reg in _MEM.findall(text):
+            if _r(reg) in ("rdi", "rsi"):
+                return ARG_SYSV
+        # a register read as a non-destination source operand
+        ops = text.split(None, 1)[1] if " " in text else ""
+        srcs = re.findall(r"%([a-z0-9]+)", ops)
+        if len(srcs) >= 2 and _r(srcs[0]) in ("rdi", "rsi"):   # AT&T: first operand is a source
+            return ARG_SYSV
+        m = _MOVRR.match(text)
+        if m and _r(m[1]) in ("rdi", "rsi"):
+            return ARG_SYSV
+    return ARG_MS
+
+
+def param_fingerprints(body, conv):
+    """pos -> first-use token for each incoming arg register, following movq reg,reg copies."""
+    regpos = {reg: i for i, reg in enumerate(conv)}   # reg currently holding param position i
+    fp = {}
+
+    def claim(pos, tok):
+        if pos is not None and pos not in fp:
+            fp[pos] = tok
+
+    for a, mn, text in body:
+        mp = _PROTO.search(text)
+        if mp:
+            claim(regpos.get(_r(mp[2])), f"proto@{mp[1] or '0x0'}")
+            for r in CALLERSAVED:                       # call clobbers caller-saved
+                regpos.pop(r, None)
+            continue
+        if mn.startswith("call"):
+            for slot, ar in enumerate(conv):            # params still live in arg regs at the call
+                claim(regpos.get(ar), f"arg#{slot}")
+            for r in CALLERSAVED:
+                regpos.pop(r, None)
+            continue
+        ms = _STORE0.match(text)
+        if ms:
+            claim(regpos.get(_r(ms[2])), f"store@{ms[1] or '0x0'}")
+            continue
+        for disp, reg in _MEM.findall(text):            # any struct dereference
+            rr = _r(reg)
+            if rr not in ("rsp", "rbp"):
+                claim(regpos.get(rr), f"mem@{disp or '0x0'}")
+        mv = _MOVRR.match(text)
+        if mv and mv[0].startswith(("movq", "mov ")):   # full-width reg-to-reg copy propagates
+            src, dst = _r(mv[1]), _r(mv[2])
+            if src in regpos:
+                regpos[dst] = regpos[src]
+            else:
+                regpos.pop(dst, None)
+            continue
+        md = _DSTREG.search(text)                        # any other write clears the dest reg
+        if md and not mn.startswith(("test", "cmp", "push")):
+            regpos.pop(_r(md[1]), None)
+        if len(fp) >= len(conv):
+            break
+    return fp
+
+
+def permutation(img_fp, our_fp, nparams):
+    """Greedy bijection matching our params to image params by identical fingerprint.
+    Returns order[i] = index of OUR current param that belongs at image position i, or None
+    if no non-identity permutation is determined (or fingerprints don't line up)."""
+    if len(img_fp) < nparams or len(our_fp) < nparams:
+        return None
+    used = set()
+    order = [None] * nparams
+    for i in range(nparams):
+        want = img_fp.get(i)
+        cand = [j for j in range(nparams) if j not in used and our_fp.get(j) == want]
+        if len(cand) != 1:
+            # ambiguous or missing -- fall back to identity for this slot if it matches
+            if our_fp.get(i) == want and i not in used:
+                order[i], = (i,)
+                used.add(i)
+                continue
+            return None
+        order[i] = cand[0]
+        used.add(cand[0])
+    return order if order != list(range(nparams)) else None
+
+
 def scan_module(mod, patterns):
     info = vl.context(mod)
     units = info["units"]                      # (addr,size,name,lib,asm)
@@ -156,21 +286,39 @@ def scan_module(mod, patterns):
                     else "image ASSERT_EFI_ERROR, ours plain ASSERT"
                 results.append((fn, 1, {"ours": nb, "image": nt, "which": which,
                                         "lines": sorted(x for x in aee_b.get(fn, []) if x and x < 0x20000)}))
-        # Pattern 2 -- needs the differing runs from verify-lead
-        if 2 in patterns:
+        # Pattern 2 / 3 -- need the verify-lead pairing (differing runs, target window)
+        if 2 in patterns or 3 in patterns:
             r = vl.verify(info, fn)
             if r["verdict"] in ("PRESENT-AND-EXACT", "MIS-PAIRED"):
                 continue
-            pol = polarity_flags(r.get("nontrivial") or [])
-            for tcond, bcond, ti, bi in pol:
-                results.append((fn, 2, {"image_cond": tcond, "ours_cond": bcond,
-                                        "ti": ti[:4], "bi": bi[:4]}))
+            if 2 in patterns:
+                for tcond, bcond, ti, bi in polarity_flags(r.get("nontrivial") or []):
+                    results.append((fn, 2, {"image_cond": tcond, "ours_cond": bcond,
+                                            "ti": ti[:4], "bi": bi[:4]}))
+            if 3 in patterns:
+                ts, _te = r.get("twin_range", (None, None))
+                if ts is not None:
+                    i0 = bisect.bisect_left(info["taddrs"], ts)
+                    twin = info["tins"][i0:i0 + len(body)]
+                    conv = convention(body)
+                    img_fp = param_fingerprints(twin, conv)
+                    our_fp = param_fingerprints(body, conv)
+                    nparams = 0
+                    while nparams < len(conv) and nparams in img_fp and nparams in our_fp:
+                        nparams += 1
+                    order = permutation(img_fp, our_fp, nparams) if nparams >= 2 else None
+                    if order is not None:
+                        results.append((fn, 3, {
+                            "lib": lib, "conv": "SysV" if conv is ARG_SYSV else "MS",
+                            "order": order, "nparams": nparams,
+                            "img": [img_fp.get(i) for i in range(nparams)],
+                            "our": [our_fp.get(i) for i in range(nparams)]}))
     return results
 
 
 def main():
     argv = sys.argv[1:]
-    patterns = {1, 2}
+    patterns = {1, 2, 3}
     if "--pattern" in argv:
         i = argv.index("--pattern")
         patterns = {int(argv[i + 1])}
@@ -193,11 +341,14 @@ def main():
     for mod, fn, pat, _d in all_hits:
         mods_by_fn.setdefault(fn, set()).add(mod)
 
+    titles = {
+        1: "Pattern 1  ASSERT_EFI_ERROR vs plain ASSERT",
+        2: "Pattern 2  status polarity (== EFI_SUCCESS / ZF  vs  EFI_ERROR / SF)",
+        3: "Pattern 3  parameter order / convention (permutation of our formals vs the image)",
+    }
     for pat in sorted(patterns):
         hits = [h for h in all_hits if h[2] == pat]
-        title = "Pattern 1  ASSERT_EFI_ERROR vs plain ASSERT" if pat == 1 \
-            else "Pattern 2  status polarity (== EFI_SUCCESS / ZF  vs  EFI_ERROR / SF)"
-        print(f"\n=== {title} ===")
+        print(f"\n=== {titles[pat]} ===")
         if not hits:
             print("  (no sites flagged)")
             continue
@@ -208,15 +359,20 @@ def main():
                 site = ("Ln " + ",".join(str(x) for x in d["lines"])) if d["lines"] else "(addr-only)"
                 print(f"  [{impact}mod] {mod:26} {fn:38} ours={d['ours']} image={d['image']}  "
                       f"{d['which']}  {site}")
-            else:
+            elif pat == 2:
                 print(f"  [{impact}mod] {mod:26} {fn:38} image={d['image_cond']} ours={d['ours_cond']}")
                 for x in d["ti"]:
                     print(f"            T: {x}")
                 for x in d["bi"]:
                     print(f"            B: {x}")
+            else:
+                # order[i] = which of our current params belongs at image position i
+                reorder = " ".join(f"P{d['order'][i] + 1}->{i + 1}" for i in range(d["nparams"]))
+                print(f"  [{impact}mod] {mod:26} {fn:38} {d['conv']:4} {d['lib']}  reorder: {reorder}")
+                print(f"            image: {d['img']}")
+                print(f"            ours : {d['our']}")
     print(f"\n# scanned {len(mods)} modules; "
-          f"{sum(1 for h in all_hits if h[2] == 1)} Pattern-1 hits, "
-          f"{sum(1 for h in all_hits if h[2] == 2)} Pattern-2 hits")
+          + ", ".join(f"{sum(1 for h in all_hits if h[2] == p)} Pattern-{p} hits" for p in sorted(patterns)))
 
 
 if __name__ == "__main__":
