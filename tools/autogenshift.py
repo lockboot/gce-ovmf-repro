@@ -9,8 +9,12 @@ constructor call in ProcessLibraryConstructorList, destructor calls, etc.) compi
 lea "AutoGen.c" -> rcx; line -> edx; call/jmp DebugAssert (tools/assertlines.py). The AutoGen.c file
 name is the same in every module, so sites are paired by position, not by key:
 
-  * target and built sites are listed in address order (-Oz keeps source order in the
-    constructor list);
+  * target sites come from the target .efi disassembly, in address order; the BUILT sites come from
+    the freshly generated AutoGen.c (each ASSERT's source line == its embedded DebugAssert __LINE__
+    under -Oz), so `make genmake` alone reflects an INF edit -- a rebuild is NOT needed and the
+    (possibly stale) built .efi is not read. If AutoGen.c is older than a source INF that feeds it the
+    module is flagged STALE (run `make genmake`) and the tool exits non-zero; --verify-binary
+    re-derives the built lines from a current .efi to self-check the AutoGen.c parse;
   * each built site is labelled from the built AutoGen.c (enclosing function, the call statement
     just before the ASSERT, i.e. which library constructor);
   * the two sequences are aligned by a small DP that rewards matched pairs and penalises a change of
@@ -94,13 +98,40 @@ def sites(efi, asm, want="AutoGen.c"):
 
 # ---------------------------------------------------------------- built AutoGen.c
 
+MODNAME = re.compile(r"^MODULE_NAME = (\S+)", re.M)
+
+
 def build_dirs():
-    """{efi base name: [module DEBUG dir]} for every module in the build tree."""
+    """{module name: [module DEBUG dir]} for every module in the build tree. Keyed on AutoGen.c (NOT
+    the per-module .efi): `make genmake` regenerates AutoGen.c but removes the .efi, and this tool
+    reads the built __LINE__ from AutoGen.c, so it must find modules that have been genmade but not
+    rebuilt. The module name comes from the sibling GNUmakefile's MODULE_NAME (authoritative across
+    the guid-suffixed FFS copies), falling back to the directory name."""
     idx = {}
-    for efi in glob.glob(os.path.join(ROOT, gap.BUILD, "**", "DEBUG", "*.efi"), recursive=True):
-        d = os.path.dirname(efi)
-        if os.path.exists(os.path.join(d, "AutoGen.c")):
-            idx.setdefault(os.path.basename(efi)[:-4], []).append(d)
+    for agc in glob.glob(os.path.join(ROOT, gap.BUILD, "**", "DEBUG", "AutoGen.c"), recursive=True):
+        d = os.path.dirname(agc)
+        gm = os.path.join(os.path.dirname(d), "GNUmakefile")
+        name = None
+        if os.path.exists(gm):
+            m = MODNAME.search(open(gm, errors="replace").read())
+            if m:
+                name = m[1]
+        if not name:
+            parts = d.split(os.sep)
+            name = parts[-3] if len(parts) >= 3 else parts[-2]
+        idx.setdefault(name, []).append(d)
+    return idx
+
+
+def inf_index():
+    """{INF basename: [source .inf paths]} over the local edk2 source tree (not the Build/ copies).
+    Used only for the staleness guard; same-named INFs in different packages are all kept so the
+    check errs toward warning."""
+    idx = {}
+    for p in glob.glob(os.path.join(ROOT, "edk2", "**", "*.inf"), recursive=True):
+        if os.sep + "Build" + os.sep in p:
+            continue
+        idx.setdefault(os.path.basename(p)[:-4], []).append(p)
     return idx
 
 
@@ -217,9 +248,8 @@ def align(t, b):
 
 def analyse(name, guid, pe, snap, dirs, verbose=False):
     key = name if guid is None else f"{name}_{guid[:8]}"
+    # The built .efi is optional now (only --verify-binary reads it); AutoGen.c carries the __LINE__.
     efi, _map = gap.built_paths(name, guid, snap)
-    if not efi:
-        return {"module": key, "status": "no-built"}
     tefi = os.path.join(ROOT, WORK, "tgt", key + ".efi")
     if not os.path.exists(tefi) or open(tefi, "rb").read() != pe:
         open(tefi, "wb").write(pe)
@@ -227,9 +257,8 @@ def analyse(name, guid, pe, snap, dirs, verbose=False):
             "ts": os.path.join(ROOT, WORK, key + ".tgt.s"), "bs": os.path.join(ROOT, WORK, key + ".built.s")}
 
 
-def finish(job, dirs):
+def finish(job, dirs, inf_index=None, verify_binary=False):
     t = sites(job["tefi"], job["ts"])
-    b = sites(job["efi"], job["bs"])
     cands = dirs.get(job["name"], [])
     if job["guid"]:
         # extra FFS copies build in <pkg>/<Module>/<guid>/DEBUG; the default copy in <pkg>/<INF base>/DEBUG
@@ -244,20 +273,43 @@ def finish(job, dirs):
         if os.path.exists(gm):
             txt = open(gm).read().split("STATIC_LIBRARY_FILES =", 1)[-1].split("\n\n", 1)[0]
             libs = re.findall(r"/(\w+)\.lib", txt)  # link order; the module's own .lib last
+    # Built __LINE__ come from the FRESH AutoGen.c, NOT the compiled .efi: every AutoGen ASSERT's
+    # source line equals its embedded DebugAssert __LINE__ immediate under -Oz (verified identical to
+    # the binary on a clean build). `make genmake` rewrites AutoGen.c WITHOUT recompiling, so the
+    # .efi's immediates go stale after an INF edit and must never be the source of truth here.
+    bl = sorted(labels.keys())
+    # Staleness guard: AutoGen.c must be at least as new as every source INF that feeds it (the module
+    # INF + its library INFs). If not, the user edited an INF but has not re-run `make genmake`, so bl
+    # is stale -- report loudly rather than silently returning the old shift.
+    stale = []
+    if agc and inf_index:
+        ag_mtime = os.path.getmtime(agc)
+        for base in [job["name"]] + libs:
+            for p in inf_index.get(base, ()):
+                if os.path.getmtime(p) > ag_mtime + 1:
+                    stale.append(os.path.relpath(p, ROOT))
+    # Optional self-check: when the .efi is current, re-derive the built lines from the binary and
+    # confirm they still match AutoGen.c (guards against a future AutoGen format change breaking the
+    # source parse). Off by default so the genmake-only path stays fast and needs no rebuilt binary.
+    drift = None
+    if verify_binary and agc and job.get("efi") and os.path.exists(job["efi"]):
+        gap.disassemble([(job["efi"], job["bs"])])
+        bbin = sorted(s[1] for s in sites(job["efi"], job["bs"]))
+        if bbin != bl:
+            drift = {"binary": bbin, "autogen": bl}
     tl = [s[1] for s in t]
-    bl = [s[1] for s in b]
     rows = []
     for i, j in align(tl, bl):
         lt = tl[i] if i is not None else None
         lb = bl[j] if j is not None else None
-        lab = labels.get(lb, ("?", "?")) if lb else ("", "")
+        lab = labels.get(lb, ("?", "?")) if lb is not None else ("", "")
         rows.append({"target": lt, "built": lb, "shift": (lt - lb) if lt is not None and lb is not None else None,
                      "func": lab[0], "call": lab[1]})
     shifts = [r["shift"] for r in rows if r["shift"] is not None]
     first = shifts[0] if shifts else None
     job.update({"autogen": os.path.relpath(agc, ROOT) if agc else None, "lines": nlines, "libs": libs,
-                "blocks": blocks, "sites": rows, "first_shift": first,
-                "shifts": sorted(set(shifts)), "n_target": len(tl), "n_built": len(bl)})
+                "blocks": blocks, "sites": rows, "first_shift": first, "stale": sorted(set(stale)),
+                "drift": drift, "shifts": sorted(set(shifts)), "n_target": len(tl), "n_built": len(bl)})
     return job
 
 
@@ -282,8 +334,14 @@ def summary(job):
             comp.append(prev if cnt == 1 else f"{prev}x{cnt}")
         prev, cnt = s, 1
     fs = job["first_shift"]
+    flag = ""
+    if job.get("stale"):
+        flag += "  *** STALE: run `make genmake` (AutoGen.c older than " + job["stale"][0] + (
+            f" +{len(job['stale'])-1} more" if len(job["stale"]) > 1 else "") + ") ***"
+    if job.get("drift"):
+        flag += "  *** TOOL-DRIFT: AutoGen.c parse != binary; check autogenshift.sites/autogen_blocks ***"
     return (f"{job['module']:34} first={'?' if fs is None else f'{fs:+d}':>5}  sites t={job['n_target']:<2} "
-            f"b={job['n_built']:<2}  {' '.join(comp)}")
+            f"b={job['n_built']:<2}  {' '.join(comp)}{flag}")
 
 
 def main():
@@ -293,6 +351,9 @@ def main():
     ap.add_argument("--snap", default=gap.SNAP)
     ap.add_argument("--fd", default=gap.FD)
     ap.add_argument("--json")
+    ap.add_argument("--verify-binary", action="store_true",
+                    help="also disassemble the built .efi and confirm its DebugAssert __LINE__ still "
+                         "match AutoGen.c (self-check for format drift; needs a current build)")
     ap.add_argument("-v", action="store_true")
     a = ap.parse_args()
     os.makedirs(os.path.join(ROOT, WORK, "tgt"), exist_ok=True)
@@ -302,6 +363,7 @@ def main():
         counts[n] = counts.get(n, 0) + 1
     want = set(a.modules)
     dirs = build_dirs()
+    infs = inf_index()
     jobs = []
     seen = set()
     for n, g, pe in mods:
@@ -312,11 +374,12 @@ def main():
             continue
         seen.add((n, g))
         jobs.append(analyse(n, g if counts[n] > 1 else None, pe, a.snap, dirs))
-    gap.disassemble([(j["tefi"], j["ts"]) for j in jobs if "tefi" in j] + [(j["efi"], j["bs"]) for j in jobs if "efi" in j])
+    # Only the target .efi must be disassembled; the built side is read from the fresh AutoGen.c.
+    gap.disassemble([(j["tefi"], j["ts"]) for j in jobs if "tefi" in j])
     res = []
     for j in jobs:
         if "tefi" in j:
-            j = finish(j, dirs)
+            j = finish(j, dirs, infs, a.verify_binary)
         res.append(j)
         print(summary(j))
         if a.v and j.get("sites"):
@@ -326,7 +389,14 @@ def main():
     if a.json:
         with open(a.json, "w") as fh:
             json.dump(res, fh, indent=1, default=str)
+    # Fail loudly: a stale AutoGen.c (INF edited, genmake not re-run) or a parse/binary drift must not
+    # pass silently -- several lanes trust this tool's "no change" verdict.
+    if any(j.get("stale") or j.get("drift") for j in res):
+        sys.stderr.write("autogenshift: STALE or DRIFT detected (see *** above); "
+                         "run `make genmake` (and `--verify-binary` needs a current `make build`).\n")
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
