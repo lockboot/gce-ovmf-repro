@@ -429,11 +429,16 @@ def compile_cmd(meta, src_c, obj):
             new.append(a)
         i += 1
     new[1:1] = ["-iquote", srcdir, f"-fmacro-prefix-map={sdir}={srcdir}", f"-fdebug-prefix-map={sdir}={srcdir}"]
+    extra = meta.get("extra_cflags") or ""
+    if extra:
+        # append after the response file so these override earlier flags (last-wins on the clang CLI)
+        new += shlex.split(extra)
     return " ".join(shlex.quote(x) for x in new)
 
 
 def run(args):
     meta = load_ctx(args.module, args.function, args.snap, args.target_range, args.recapture)
+    meta["extra_cflags"] = getattr(args, "cflags", "") or ""
     func, cdir = args.function, ctx_dir(args.module, args.function)
     if not meta.get("target_range"):
         raise SystemExit("no target range: pass --target-range START-END (hex)")
@@ -721,6 +726,7 @@ def main():
             p.add_argument("--run")
             p.add_argument("--show", type=int, default=0)
             p.add_argument("--recapture", action="store_true")
+            p.add_argument("--cflags", default="", help="extra clang flags appended to the compile (build-flag sweep)")
         if c in ("run", "capture"):
             p.add_argument("--target-range", type=rng)
         if c == "gen":
