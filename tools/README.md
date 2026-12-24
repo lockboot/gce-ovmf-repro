@@ -10,7 +10,7 @@ duplicated CPU modules, `Name@GUID8` (the first 8 hex digits of the FILE_GUID).
 | Tool | What it does |
 |---|---|
 | `make baseline` / `make compare` | Build, check the exact-hash baseline, and classify every module IDENTICAL / REBASED / DIFF (`compare.py`). REBASED means identical once relocated to the image's XIP address; the annotation shows the firmware-volume placement delta. |
-| `make metrics` (`metrics.py`) | Differing bytes and non-exact functions per DIFF module, history in `notes/metrics.csv`. The function count is the main progress measure; differing bytes are noisy (any size change shifts every later address). |
+| `make metrics` (`metrics.py`) | Per DIFF module: differing bytes, non-exact functions, **in place** (exact and at the target's .text offset), **order** agreement (LCS) with the first movers and their library/object, and the **first divergence** per PE section with the map symbol it falls in. History in `notes/metrics.csv`. Non-exact and in-place are the progress measures; differing bytes are noisy (any size change shifts every later address). Layout columns by lane2. |
 | `make progress` (`progress.py`) | Regenerates the README progress bars from the compare output and `notes/module-status.txt`. |
 | `make fnmatch MOD=...` (`funcmatch.py`) | Per-function exact / similarity list for one module. Counts only code input sections. **Masks call targets and rip displacements**, so "exact" means the instruction stream matches, not that it calls the same callee (see `calltargets.py`). |
 | `verify-lead.py <Mod> <fn>` | One-command check of a single function: correct bounds, verdict (PRESENT-AND-EXACT, LAYOUT-ONLY, REGALLOC, CODE-DIFF, MIS-PAIRED). Re-run `make fnmatch` first so it isn't stale. |
