@@ -23,6 +23,7 @@ The image has no symbols, and similarity-based pairing mis-places small or restr
 | Tool | What it does |
 |---|---|
 | `fnbound.py MOD=... [--callgraph <fn>]` | Splits the target's .text into real functions. `--callgraph` locates one function by call targets, exact-function anchors and its callers: the most reliable locator. |
+| `rrdiff.py MOD FN` | Reverse-rename anchored per-function diff: anchors the built body in the target by best sliding window (more reliable than funcmatch's window), prints the aligned diff and tallies register-substitution pairs, so a consistent callee-saved permutation stands out from real operand differences. The method behind G170/G168 (lane4). |
 | `fnlint.py` | Flags mis-paired target/built functions. |
 | `copyresolve.py` / `extract-module-guid.py` | Resolve and extract the right copy of a duplicated module (CpuMpPei, CpuDxe) by FILE_GUID. Never use `$OUT/<Name>.map` for those: it is one copy's map only. |
 | `hlil.py` | Navigate a Binary Ninja HLIL export (`work/hlil-export/`). HLIL drops some calls and names base+offset accesses as globals; check the disassembly. |
