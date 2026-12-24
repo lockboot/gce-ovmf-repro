@@ -21,6 +21,15 @@
 #
 set -euo pipefail
 
+# Step 2 overwrites the lane's tools/ (which may hold this very script). bash reads a script
+# incrementally, so run from a private temporary copy to survive being overwritten mid-run.
+if [ -z "${RESYNC_LANE_REEXEC:-}" ]; then
+  tmp=$(mktemp "${TMPDIR:-/tmp}/resync-lane.XXXXXX")
+  cp "$0" "$tmp"
+  RESYNC_LANE_REEXEC=1 RESYNC_LANE_SELF="$tmp" exec bash "$tmp" "$@"
+fi
+trap 'rm -f "${RESYNC_LANE_SELF:-}"' EXIT
+
 die() { echo "resync-lane: $*" >&2; exit 1; }
 
 [ $# -ge 2 ] || die "usage: resync-lane.sh <laneDir> <laneBranch> [--force]"
