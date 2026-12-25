@@ -21,7 +21,7 @@ NAMES=sys.argv[3].split(",") if len(sys.argv)>3 else ["ReadFileToNewBuffer","Ope
  "ProcessCsv","EmulateFallbackShim","PvUefiQueryFallbackEmulation"]
 import os
 if not os.path.exists(f"{D}/diff/tgt/{MOD}.efi"):
-    sys.exit(f"missing {D}/diff/tgt/{MOD}.efi: run `make diff MOD={MOD}` first")
+    sys.exit(f"missing {D}/diff/tgt/{MOD}.efi: run `make asmdiff MOD={MOD}` first")
 tgt=open(f"{D}/diff/tgt/{MOD}.efi","rb").read(); blt=open(f"{D}/{MOD}.efi","rb").read(); mp=open(f"{D}/{MOD}.map").read()
 pe=struct.unpack_from('<I',tgt,0x3c)[0]; opt=struct.unpack_from('<H',tgt,pe+20)[0]; so=pe+24+opt
 vs,va,rs,ro=struct.unpack_from('<IIII',tgt,so+8)

@@ -110,7 +110,14 @@ order by unique value match (zero or ambiguous items via NAME=0xADDR overrides),
 functions, built slot vs image slot (slot = next start - this start), image starts resolved by a
 region-constrained prologue search, changed prologues chained from the previous start. The standard
 measure for size-driven displacement: a function off by N bytes shifts everything after it. Needs
-`make diff MOD=<module>` first. Prefer it over rrdiff/funcorder windows, which bleed into neighbours.
+`make asmdiff MOD=<module>` first. `<snap>` is the bare snapshot name (not `out/...`). Pass the
+functions in .text (map) order, starting and ending with an exact function, and check that the run ends on
+a resolved (`Y`) anchor: a delta computed from a chained (`c`) neighbour is circular and reads +0x0.
+Prefer it over rrdiff/funcorder windows, which bleed into neighbours.
+
+`residual-method.md` (lane1): the working method for the last non-exact functions. It covers the baseline
+check, a read-only evidence dossier per function (template inside), independent review, and a hypothesis
+ledger in which every edit carries a written prediction.
 
 ## Specialised or historical
 

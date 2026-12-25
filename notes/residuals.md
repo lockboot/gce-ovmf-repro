@@ -1,10 +1,11 @@
 # Residual registry — the last non-exact functions
 
-Snapshot (goog-repro tip 63a0e155d8, G241): gate **100 IDENTICAL / 4 DIFF / 15 REBASED** of 119
-modules, **12 of 1195 functions not byte-exact** across the 4 remaining DIFF modules, 122313 differing
-bytes. The from-source .fd differs only in those 4 files. PvUefiRuntimeDxe reached IDENTICAL at G241
-and is no longer on this list. All numbers below are from `make metrics` / `make fnmatch` /
-`tools/clusterdrift.py` on a clean build of this tip.
+Snapshot (main 8a955f8 / goog-repro tip 91f1f42db4, G243; clean build 2026-12-25): gate **100 IDENTICAL /
+4 DIFF / 15 REBASED** of 119 modules, **12 of 1195 functions not byte-exact** across the 4 remaining
+DIFF modules, 120649 differing bytes (from-source .fd: 120746 in 4 files). All sims and own-size deltas
+below were re-measured on this build: sims from `make fnmatch`, deltas from `tools/clusterdrift.py`
+with every function bracketed by resolved anchors on both sides (InstallQemuFwCfgTables needs the run
+extended to PointerCompare). The per-function work method from here is tools/residual-method.md.
 
 A function counts as non-exact when no address-normalized (masked) copy of its instruction sequence
 appears anywhere in the target. Every residual here is a **subtle source or IR difference**: the two
@@ -31,8 +32,8 @@ of the `.text` tail from that cluster, not independent defects.
 | BdsDxe | ReadFileToNewBuffer | 0.795 | −0x4 | small saved-register/slot choice around the read-size-then-read pattern |
 | BdsDxe | ParseCsvAndAddBootOption | 0.883 | −0x13 | the success-path `Status = EFI_SUCCESS` store is reconstructed but held; remainder is register choice |
 | QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | 0.564 | +0x3e | the fw_cfg command loop keeps the current command pointer in a saved register + spill; ours spills only |
-| QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | 0.845 | ~0 | the MMIO-window accumulators land in different saved registers (symmetric, no liveness anchor) |
-| SecurityStubDxe | PvUefiPkcs7GetSigners | 0.722 | ~0 (size-exact) | image keeps `TrustedCert` (5th arg) in a saved register for the whole body; ours spills it |
+| QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | 0.873 | ~0 | the MMIO-window accumulators land in different saved registers (symmetric, no liveness anchor) |
+| SecurityStubDxe | PvUefiPkcs7GetSigners | 0.722 | ~0 (size-exact) | image keeps `CertStack` (3rd arg, verified by lane5 dossier + lane6 review 2026-12-25; earlier entries said `TrustedCert`) in a saved register for the whole body; ours spills it |
 | SecurityStubDxe | IsCertHashFoundInDbx | 0.788 | +0x4 | image holds `EFI_ABORTED` in a saved register across the first call; ours recomputes it (one extra insn) |
 | SecurityStubDxe | Tcg2MeasureGptTable | 0.731 | +0x7 | measurement path reconstructed; remainder is a held-constant-vs-recompute and register choice |
 | TdxDxe | TdxDxeEntryPoint | 0.880 | +0x2 | one extra `pushq $0x40`; the rest of the body is reconstructed and byte-aligned |
@@ -98,7 +99,7 @@ work/lane2/bdsdxe-cluster-held.patch.
   behaviour-neutral source form found yet; a saved-register pin on the command pointer is the only handle
   and regresses. Host-input command handling verified complete (security parity recorded).
 
-- **ApplyPcdWindowOverrides** (0.845, slot-exact). The MMIO32 / MMIO64 / IO / bus accumulators land in
+- **ApplyPcdWindowOverrides** (0.873 after G242, slot-exact). The MMIO32 / MMIO64 / IO / bus accumulators land in
   different saved registers than the image; they are symmetric values with no long-liveness anchor, so any
   forced assignment costs shuffle moves. Census (calls, immediates) identical. A `UINT8 MaxBusNumber`
   declaration move improved the body match but overshot the size. Open: no behaviour-neutral source form
@@ -122,9 +123,13 @@ work/lane2/bdsdxe-cluster-held.patch.
   ahead of `CertStack` in both null-checks (a behaviour-neutral operand reorder, the only construct the
   arg-check-order lever maps to here) — 0.722 → 0.713, a slight regress, confirming the lever does not
   re-color `TrustedCert` into the saved register. Open: no behaviour-neutral source form found yet (the
-  register anchor has no source handle at this optimisation level). Note: PvUefiRuntimeDxe's copy of
-  this same function is byte-exact; only the SecurityStubDxe instance diverges, through its per-instance
-  ABI flags.
+  register anchor has no source handle at this optimisation level). Correction (lane5 dossier, verified by lane6 review incl. a decompressed whole-image search, 2026-12-25): there is no sibling copy. The function is
+  compiled only under PVUEFI_INSTANCE_CRYPT (PvUefiLib.c), which only SecurityStubDxe links; the
+  byte-exact one is the different BaseCryptLib `Pkcs7GetSigners` that calls it. The dossier also places
+  the register anchor on `CertStack` (3rd arg), not `TrustedCert`, so the pins listed above targeted
+  a different value (the in-tree pin at PvUefiLib.c:1299 holds StackLength, identical on both sides) and
+  should be re-run against `CertStack`. The image also spills CertStack to 0x38(%rsp), but late (0x72ee)
+  after holding it in r15; ours spills at entry and holds the live copy in rsi.
 
 - **IsCertHashFoundInDbx** (0.788, +0x4). The image holds `EFI_ABORTED` in a saved register across the
   first hash-compare call; ours keeps it in scratch and recomputes it, which is the one extra instruction
