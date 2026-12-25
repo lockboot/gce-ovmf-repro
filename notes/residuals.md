@@ -30,10 +30,13 @@ per-function comparator): own-size delta (built − image) and positional-diverg
 ### 1. ReadFileToNewBuffer (BdsDxe / FallbackEmulationLib.c) — −0x4, 57 div
 Verified image facts: params MaxSize/Buffer/File seated in callee-saved r15/r12/r13 (image) vs
 r13/r15/r12 (ours); Done-cleanup check order (Info vs Data&&Status); a redundant return mov chain
-the image keeps (rbx→rsi→rbx→rax).
-Open leads (untried/partial): cache a deref local like GetFileInfo's `*Buffer` fix; reorder the two
-Done `if` blocks; restructure the return (single vs multi). Ledger: [[fallback-emulation-levers]]
-(lane3's G205 entry). lane2 running a cvise/varbeam pass on it.
+the image keeps (rsi→rbx→rax).
+Tried 2026-12-25: carried Status, Done-guard order and nesting, phi shape at the return join, caching ReadSize
+(all no-op); register pins: MaxSize→r15 alone (reload persists), full argument pin (−0x4→−0x2),
+argument pin + ReadSize→r15 (+0x2, overshoot); cvise (reducer, cannot grow; no change); upgraded varbeam with
+pin operators and behaviour oracle (no size-exact or exact variant). Open: the image keeps ReadSize in r15 and
+an extra rsi→rbx copy at Done:; no source form found that produces both. Ledger: [[fallback-emulation-levers]]
+(lane3's G205 entry); work/build/notes/dossiers/BdsDxe-ReadFileToNewBuffer.ledger.md.
 
 ### 2. FindBootCsvWithinDirectory (BdsDxe / FallbackEmulationLib.c) — −0xe, 144 div — HOLD (final)
 Verified image facts: three coupled facets — (a) SCEV counter direction: ours `pushq $-0x18;
