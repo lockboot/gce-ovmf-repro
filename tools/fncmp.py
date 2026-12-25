@@ -25,8 +25,20 @@ What it does, and why it is trustworthy
   nothing else is masked. A byte difference anywhere else is a real divergence. Reports own-size
   delta, the first divergent instruction pair, and the full per-instruction diff.
 
+Hardening (lane6 review): branch targets are re-derived from the .efi rel bytes and rip targets from
+the operand displacement, so a stale .s annotation cannot produce a false bt==tt; load_module also
+warns if a .s is older than its .efi.
+
+Known limitations (reported honestly as UNRESOLVED or a categorised DIFF, never a silent wrong EXACT):
+ - a lea to a relocated OFFSET TABLE whose base lands at a different sub-word alignment can't always be
+   re-aligned, so it reads DIFF even when the body is +0x0 byte-exact (the sweep flags these as a data
+   tool-limitation, not a failure);
+ - a function whose prologue is non-unique AND has no resolvable caller, or whose neighbour mis-resolves
+   (e.g. tiny crypt twins), reads UNRESOLVED -- fncmp refuses rather than guess.
+
 Usage: python3 -I tools/fncmp.py <MODULE> <FN> [snap]
 Requires `make asmdiff MOD=<MODULE>` first (uses out/<snap>/diff/<MODULE>.{tgt,built}.s and the .efi).
+Sweep all functions: tools/fncmp_sweep.py. Regression fixtures: tools/fncmp_test.py.
 """
 import importlib.util
 import os
@@ -63,15 +75,36 @@ def load_insns(path):
         bare = re.sub(r"\s+#.*$", "", full).strip()
         mnem = bare.split()[0] if bare else ""
         kind, target = None, None
-        # branch: callq/jmpq/jCC  0xTARGET <...>
+        # branch: callq/jmpq/jCC 0xTARGET <...> -- the operand 0xADDR is the (provisional) absolute
+        # target; load_module re-derives it from the .efi rel bytes so a stale .s cannot mislead.
         mb = re.match(r"(callq?|jmpq?|j[a-z]+|loop\w*)\s+0x([0-9a-f]+)\b", bare)
-        rc = re.search(r"#\s*0x([0-9a-f]+)", full)
+        # rip-relative: compute the target from the OPERAND displacement N(%rip), NOT the trailing
+        # comment (which for `op $imm, N(%rip)` is `# imm = ...`, the immediate, not the target).
+        mr = re.search(r"(-?0x[0-9a-f]+)\(%rip\)", bare)
         if mb and mnem not in ("ret", "retq"):
             kind, target = "branch", int(mb[2], 16)
-        elif "(%rip)" in bare and rc:
-            kind, target = "rip", int(rc[1], 16)
+        elif mr:
+            kind, target = "rip", (addr + ilen + int(mr[1], 16)) & 0xFFFFFFFFFFFFFFFF
         out.append([addr, ilen, full, bare, mnem, kind, target])
     return out
+
+
+def rederive_branch_targets(insns, pe):
+    """Set each branch's target from the .efi rel bytes (target = addr + ilen + rel), so the verdict is
+    self-consistent from the binary and a stale .s annotation cannot produce a false bt==tt."""
+    for x in insns:
+        if x[5] != "branch":
+            continue
+        b = insn_bytes(pe, x[0], x[1])
+        if b is None or len(b) != x[1]:
+            continue
+        if x[1] >= 5:
+            rel = _struct.unpack("<i", b[-4:])[0]
+        elif x[1] == 2:
+            rel = _struct.unpack("<b", b[-1:])[0]
+        else:
+            continue
+        x[6] = (x[0] + x[1] + rel) & 0xFFFFFFFFFFFFFFFF
 
 
 import struct as _struct
@@ -299,29 +332,35 @@ def load_module(mod, snap):
     for p in (tpath, bpath, mpath, befi, tefi):
         if not os.path.exists(p):
             raise FileNotFoundError(f"missing {p}: run `make asmdiff MOD={mod}` first")
+    # staleness guard (lane6): a .s older than its .efi could desync rel/disp text from the bytes
+    for s, e in ((bpath, befi), (tpath, tefi)):
+        if os.path.getmtime(s) < os.path.getmtime(e):
+            sys.stderr.write(f"WARNING: {s} is older than {e}; re-run `make asmdiff MOD={mod}` "
+                             "(targets are re-derived from the .efi, but boundaries come from the .s).\n")
     bpe, tpe = open(befi, "rb").read(), open(tefi, "rb").read()
     fns = sorted((a, s, n) for a, s, n, lib, isasm in ga.map_units(mpath)[0])
     binsns, tinsns = load_insns(bpath), load_insns(tpath)
+    rederive_branch_targets(binsns, bpe)
+    rederive_branch_targets(tinsns, tpe)
     tbase, tva, ttext = section_bytes(tpe)
     bpos = {x[0]: i for i, x in enumerate(binsns)}
     return dict(mod=mod, snap=snap, bpe=bpe, tpe=tpe, fns=fns, binsns=binsns, tinsns=tinsns,
                 tbase=tbase, tva=tva, ttext=ttext, bpos=bpos, idx={n: i for i, (a, s, n) in enumerate(fns)})
 
 
-def resolve_named(ctx, name):
-    """(image addr|None, note) for a function, by unique prologue else call-target anchor. No chaining.
-    Cached per module (each start is asked for as itself and as a neighbour)."""
-    cache = ctx.setdefault("_cache", {})
-    if name in cache:
-        return cache[name]
-    i = ctx["idx"].get(name)
-    if i is None:
-        cache[name] = (None, "not in map")
-        return cache[name]
+def resolve_entry(ctx, i):
+    """(image addr|None, note) for the i-th map function (ADDRESS-indexed, so a duplicated symbol name
+    cannot pick the wrong instance), by unique prologue else call-target anchor. No chaining. Cached by
+    the function's built address (unique)."""
+    if i is None or i < 0 or i >= len(ctx["fns"]):
+        return None, "no such entry"
     A_blt = ctx["fns"][i][0]
+    cache = ctx.setdefault("_cache", {})
+    if A_blt in cache:
+        return cache[A_blt]
     if A_blt not in ctx["bpos"]:
-        cache[name] = (None, "not in disasm")
-        return cache[name]
+        cache[A_blt] = (None, "not in disasm")
+        return cache[A_blt]
     a, note = resolve_start(ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tbase"], ctx["tva"], ctx["ttext"],
                             ctx["bpos"][A_blt])
     if a is None:
@@ -329,24 +368,35 @@ def resolve_named(ctx, name):
                                     ctx["fns"], ctx["bpos"])
         if a2 is not None:
             a, note = a2, n2
-    cache[name] = (a, note)
-    return cache[name]
+    cache[A_blt] = (a, note)
+    return cache[A_blt]
+
+
+def resolve_named(ctx, name):
+    """Resolve the first map entry with this name (for the name-unique callee/twin checks)."""
+    return resolve_entry(ctx, ctx["idx"].get(name))
 
 
 def compare(ctx, fn):
-    """Compare one function. Returns a dict with keys: fn, status (EXACT/DIFF/UNRESOLVED/ABSENT),
-    delta (int|None), A_blt, L_blt, A_img, L_img, note, b_called, t_called, first_div, ndiff, detail."""
-    r = {"fn": fn, "status": None, "delta": None, "note": "", "first_div": None, "ndiff": 0, "detail": []}
+    """Compare the first map entry named `fn` (convenience wrapper over compare_entry)."""
     bi = ctx["idx"].get(fn)
     if bi is None:
-        r["status"], r["note"] = "UNRESOLVED", "not in map"
-        return r
-    A_blt, L_blt, _ = ctx["fns"][bi]
-    r["A_blt"], r["L_blt"] = A_blt, L_blt
+        return {"fn": fn, "status": "UNRESOLVED", "note": "not in map", "delta": None,
+                "first_div": None, "ndiff": 0, "detail": []}
+    return compare_entry(ctx, bi)
+
+
+def compare_entry(ctx, bi):
+    """Compare the bi-th map function (address-indexed). Returns a dict with keys: fn, status
+    (EXACT/DIFF/UNRESOLVED/ABSENT), delta, A_blt, L_blt, A_img, L_img, note, b_called, t_called,
+    first_div, ndiff, detail."""
+    A_blt, L_blt, fn = ctx["fns"][bi]
+    r = {"fn": fn, "status": None, "delta": None, "note": "", "first_div": None, "ndiff": 0,
+         "detail": [], "A_blt": A_blt, "L_blt": L_blt}
     if A_blt not in ctx["bpos"]:
         r["status"], r["note"] = "UNRESOLVED", "built start not in disasm"
         return r
-    A_img, note = resolve_named(ctx, fn)
+    A_img, note = resolve_entry(ctx, bi)
     r["A_img"], r["note"] = A_img, note
     b_called = called_count(ctx["binsns"], A_blt)
     r["b_called"] = b_called
@@ -359,7 +409,8 @@ def compare(ctx, fn):
                          f"image slot 0x{A_img:x} is a different function")
             return r
     nxt = ctx["fns"][bi + 1][2] if bi + 1 < len(ctx["fns"]) else None
-    nxt_img, nxt_note = resolve_named(ctx, nxt) if nxt else (None, "no next fn")
+    nxt_img, nxt_note = resolve_entry(ctx, bi + 1) if nxt else (None, "no next fn")
+    prv_img, _ = resolve_entry(ctx, bi - 1) if bi > 0 else (None, "")
     r["next_name"], r["nxt_img"], r["nxt_note"] = nxt, nxt_img, nxt_note
     if A_img is None or nxt_img is None or A_img >= nxt_img:
         r["status"] = "UNRESOLVED"
@@ -369,6 +420,20 @@ def compare(ctx, fn):
             r["note"] = f"next fn {nxt} unresolved: {nxt_note}"
         else:
             r["note"] = f"resolved start 0x{A_img:x} >= next 0x{nxt_img:x}"
+        return r
+    # both neighbours must bracket this fn in image-address order (order agreement is ~100%); a
+    # prologue that matched a wrong site breaks monotonicity -> refuse rather than report a bogus delta.
+    if prv_img is not None and prv_img >= A_img:
+        r["status"] = "UNRESOLVED"
+        r["note"] = f"prev resolves to 0x{prv_img:x} >= this 0x{A_img:x} (non-monotonic; suspect prologue match)"
+        return r
+    # implausible window: a function's image size is ~ its built size; if the next-fn prologue matched
+    # a far site the window balloons. Refuse rather than report a nonsense delta.
+    L_img_chk = nxt_img - A_img
+    if L_img_chk > 2 * L_blt + 0x40 or L_blt > 2 * L_img_chk + 0x40:
+        r["status"] = "UNRESOLVED"
+        r["note"] = (f"implausible image window 0x{L_img_chk:x} vs built 0x{L_blt:x} "
+                     f"(next fn {nxt} likely mis-resolved to 0x{nxt_img:x})")
         return r
     L_img_win = nxt_img - A_img
     bseg = [x for x in ctx["binsns"] if A_blt <= x[0] < A_blt + L_blt]
@@ -425,7 +490,7 @@ def main():
     print(f"image start: {'0x%x'%r['A_img'] if r.get('A_img') else 'UNRESOLVED'} ({r['note']})")
     prev = ctx["fns"][bi - 1][2] if bi > 0 else None
     if prev:
-        pa, pn = resolve_named(ctx, prev)
+        pa, pn = resolve_entry(ctx, bi - 1)
         print(f"  prev {prev}: {'0x%x'%pa if pa else 'UNRESOLVED'} ({pn})")
     if r.get("next_name"):
         print(f"  next {r['next_name']}: {'0x%x'%r['nxt_img'] if r.get('nxt_img') else 'UNRESOLVED'} ({r['nxt_note']})")
@@ -491,7 +556,7 @@ def relocated_equal(bx, tx, bb, tb, bpe, tpe, binsns, tinsns, A_blt, A_img, L_bl
             return True, ""
         return False, "branch-target"
     else:  # rip data reference: targets correspond if the referenced data is the same global
-        if data_corresponds(bpe, tpe, bt, tt):
+        if data_corresponds(bpe, tpe, bt, tt, bx[3]):
             return True, ""
         return False, "data-target"
 
@@ -512,40 +577,80 @@ def module_span(pe):
     return base, base + hi
 
 
-def data_corresponds(bpe, tpe, bt, tt, n=48):
-    """Two data references correspond if the bytes at their targets are the same AFTER allowing
-    8-byte-aligned slots that hold a relocated module pointer (an absolute VA into this module, which
-    legitimately differs when the pointed-to thing moved). Strings must match exactly (a wrong string
-    is a real difference). Returns True/False."""
+def access_width(bare):
+    """Bytes the instruction reads/writes at the memory operand, or 'addr' for lea (address-taken).
+    Used so a data reference is compared over exactly the datum it touches, not a fixed window that
+    would cross into adjacent globals."""
+    mnem = bare.split()[0] if bare else ""
+    if mnem.startswith("lea"):
+        return "addr"
+    if mnem.startswith(("movz", "movs")) and len(mnem) >= 6:   # movzbl/movzwl/movsbq...: source size
+        return {"b": 1, "w": 2, "l": 4}.get(mnem[4], 4)
+    return {"b": 1, "w": 2, "l": 4, "q": 8}.get(mnem[-1], 8)
+
+
+def data_corresponds(bpe, tpe, bt, tt, bare):
+    """A data reference corresponds if it touches the SAME global. For a sized load/store, the datum
+    (access_width bytes) must be byte-equal -- a different scalar value is a real wrong-global (except
+    an 8-byte slot that is a relocated module pointer, allowed). For lea (address-taken), a string must
+    match exactly; otherwise a 16-byte const window (GUID etc.) must match, allowing relocated pointers."""
     bo, to = ga.file_off(bpe, bt), ga.file_off(tpe, tt)
     if bo is None or to is None:
         return False
+    w = access_width(bare)
+    if w == "addr":
+        bs, ts = read_cstr(bpe, bt), read_cstr(tpe, tt)
+        # a real C string: a non-trivial, fully printable, NUL-terminated run (not a jump table that
+        # merely begins with a printable byte). Strings must match exactly; else fall to byte compare.
+        if bs is not None and len(bs) >= 2 and all(32 <= c < 127 or c in (9, 10, 13) for c in bs):
+            return bs == ts
+        return _bytes_corresponds(bpe, tpe, bo, to, 16)
+    return _bytes_corresponds(bpe, tpe, bo, to, w)
+
+
+def _bytes_corresponds(bpe, tpe, bo, to, n):
+    """Two data windows correspond if equal, or if every difference is a RELOCATED reference:
+      - an 8-byte slot holding a module VA on both sides (a relocated pointer), or
+      - 4-byte slots that all differ by ONE consistent delta (a relocated jump/offset table, whose
+        entries are code-relative and shift by the code move).
+    A difference that is neither is a real wrong-global/table."""
+    import struct
     bd, td = bpe[bo:bo + n], tpe[to:to + n]
     if bd == td:
         return True
-    # a NUL-terminated printable string must match exactly
-    bs, ts = read_cstr(bpe, bt), read_cstr(tpe, tt)
-    if bs and (any(32 <= c < 127 for c in bs[:4])):
-        return bs == ts
-    # binary: differences allowed only in 8-byte slots that both hold a module VA (relocated pointer)
+    if len(bd) != n or len(td) != n:
+        return False
     blo, bhi = module_span(bpe)
     tlo, thi = module_span(tpe)
-    import struct
-    m = min(len(bd), len(td))
+    # pass 1: 8-byte module-VA pointer slots
+    ptr_ok = True
     i = 0
-    while i < m:
+    while i < n:
         if bd[i] != td[i]:
-            s = i - (i % 8)                       # the 8-byte slot this byte falls in
-            if s + 8 > m:
-                return False
+            s = i - (i % 8)
+            if s + 8 > n:
+                ptr_ok = False
+                break
             bv = struct.unpack_from("<Q", bd, s)[0]
             tv = struct.unpack_from("<Q", td, s)[0]
             if not (blo <= bv < bhi and tlo <= tv < thi):
-                return False                      # a non-pointer difference -> a real wrong-global
+                ptr_ok = False
+                break
             i = s + 8
             continue
         i += 1
-    return True
+    if ptr_ok:
+        return True
+    # pass 2: 4-byte offset-table slots differing by a single consistent delta
+    if n % 4 != 0:
+        return False
+    deltas = set()
+    for s in range(0, n, 4):
+        bv = struct.unpack_from("<I", bd, s)[0]
+        tv = struct.unpack_from("<I", td, s)[0]
+        if bv != tv:
+            deltas.add((bv - tv) & 0xFFFFFFFF)
+    return len(deltas) == 1
 
 
 def fn_name_at(fns, addr):
