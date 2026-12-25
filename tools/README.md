@@ -16,6 +16,7 @@ bleed, single-TU disasm-text sim). Treat their numbers as leads, not facts, and 
 | Tool | What it does |
 |---|---|
 | `fncmp.py MODULE FN [snap]` | **Authoritative per-function comparator.** Built bounds from the linker map; image bounds ONLY from independently resolved anchors (unique masked-prologue match, or a prologue-confirmed call-target anchor when the prologue is ambiguous) with both neighbours resolved and the image end taken from the next function's OWN prologue — never chained; prints UNRESOLVED and refuses a delta if it cannot bound the function independently. Identity gate (called-ness + caller confirmation) so a same-shape twin cannot pass (reports ABSENT on a called-ness mismatch). Verdict compares RAW BYTES, normalising only the rip-disp32 / rel32 fields by resolving their targets (same callee identity for code, same bytes for data); reports own-size delta, first divergent instruction pair, and the per-instruction diff. Run `make asmdiff MOD=<MODULE>` first. Regression suite: `fncmp_test.py` (must pass before relying on fncmp). (lane4; reviewed by lane6.) |
+| `fncmp_sweep.py` | Runs fncmp over every function in the DIFF modules and tallies EXACT / DIFF / UNRESOLVED / ABSENT; the strict re-check of masked-exact claims (2026-12-25: 1259 functions, 0 genuine failures; 22 UNRESOLVED blind spots, 4 jump-table-base lea cases from a 2-byte padding difference). (lane4) |
 
 ## Start here: the everyday loop
 
