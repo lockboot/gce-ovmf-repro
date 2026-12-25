@@ -141,8 +141,8 @@ work/lane2/bdsdxe-cluster-held.patch.
   materialises it), the same shape that landed on TdxDxeEntryPoint's X2APIC selector.
 
 - **Tcg2MeasureGptTable** (0.731, +0x7). The measurement path is reconstructed (measure the GPT to the CC
-  log, and, when the PCD is set, also to the TPM) and committed. A partial liveness fix (pin the CC
-  protocol pointer to its image register) is kept in tree. The +7 remainder is a held-constant-vs-recompute
+  log, and, when the PCD is set, also to the TPM) and committed. (Correction, lane6 dossier 2026-12-25: there is no liveness pin in
+  DxeTpm2MeasureBootLib.c on the tip; an earlier entry here said one was kept in tree.) The +7 remainder is a held-constant-vs-recompute
   and register choice of the same family as the PeImage measurer (now byte-exact). Open: a declaration-order
   (declswap) pass is pending on lane4; no other behaviour-neutral form found yet.
 
