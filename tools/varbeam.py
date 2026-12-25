@@ -75,6 +75,38 @@ def debug_arglists(text):
         return None
 
 
+def change_fileline(parent, variant, base_line):
+    """Source FILE line (1-based) of the first line that differs between a candidate and its parent --
+    i.e. where in the function this mutation lands. base_line = the file line of the function's first
+    line. Used to restrict operator sites to --lines A-B and to sample candidates across the function
+    instead of taking the top max_cand (operators iterate top-down, so in a big function the deep
+    regions never got compiled -- lane3's InstallQemu finding)."""
+    pl, vl = parent.split("\n"), variant.split("\n")
+    for i in range(min(len(pl), len(vl))):
+        if pl[i] != vl[i]:
+            return base_line + i
+    return base_line + min(len(pl), len(vl))
+
+
+def sample_across(cands, k):
+    """Pick <=k candidates spread evenly across the function by change line (cands carry it at [3]),
+    so coverage spans top/middle/deep regions rather than the first k in top-down operator order."""
+    if len(cands) <= k:
+        return cands
+    cands = sorted(cands, key=lambda c: c[3])
+    idx = [round(i * (len(cands) - 1) / (k - 1)) for i in range(k)] if k > 1 else [0]
+    picked, out = set(), []
+    for j in idx:
+        if j not in picked:
+            picked.add(j); out.append(cands[j])
+    for j in range(len(cands)):              # fill any shortfall from collapsed duplicate indices
+        if len(out) >= k:
+            break
+        if j not in picked:
+            picked.add(j); out.append(cands[j])
+    return out
+
+
 _CALLSYM = re.compile(r"\bcallq?\s+0x[0-9a-f]+\s+<([^>+]+)")
 
 
@@ -241,10 +273,11 @@ def safe_tag(label):
 
 # ---------------------------------------------------------------- beam search
 def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow_shift,
-                max_cand, allow_unsafe, tokens=()):
+                max_cand, allow_unsafe, tokens=(), lines_range=None):
     orig_fn = base[s:e]
     orig_literals = body_literals(orig_fn)      # behaviour oracle refs computed once
     orig_dbgargs = debug_arglists(orig_fn)
+    file_line_base = base[:s].count("\n") + 1    # 1-based file line of the function's first line
 
     def materialize(fn_text):
         # when mutating an inlined callee (sfunc != func), splice it back into the whole file so
@@ -260,8 +293,9 @@ def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow
     announced_size_exact = False
 
     for gen in range(1, gens + 1):
-        cand = {}        # safe_tag -> full file text to compile
-        meta = {}        # safe_tag -> (fn_text, label, unsafe)
+        # collect ALL candidates (no top-down max_cand break), with the file line each mutation lands
+        # on, then restrict to --lines and SAMPLE evenly across the scope before compiling.
+        allcand = []     # (vtext, trail, uns, fline)
         for m in beam:
             for name, op, safe in ops:
                 if not safe and not allow_unsafe:
@@ -276,21 +310,27 @@ def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow
                         continue
                     if not allow_shift and not is_line_neutral(orig_fn, vtext):
                         continue
+                    fline = change_fileline(m["text"], vtext, file_line_base)
+                    if lines_range and not (lines_range[0] <= fline <= lines_range[1]):
+                        continue
                     seen.add(vtext)
                     trail = (m["label"] + "+" + label) if m["label"] != "orig" else label
                     uns = m["unsafe"] or (not safe)
-                    st = safe_tag(f"g{gen}.{'U.' if uns else ''}{trail}")
-                    cand[st] = materialize(vtext)
-                    meta[st] = (vtext, trail, uns)
-                    if len(cand) >= max_cand:
-                        break
-                if len(cand) >= max_cand:
-                    break
-            if len(cand) >= max_cand:
-                break
+                    allcand.append((vtext, trail, uns, fline))
+        chosen = sample_across(allcand, max_cand)
+        cand, meta = {}, {}
+        for vtext, trail, uns, fline in chosen:
+            st = safe_tag(f"g{gen}.{'U.' if uns else ''}{trail}")
+            cand[st] = materialize(vtext)
+            meta[st] = (vtext, trail, uns)
         if not cand:
-            print(f"# gen {gen}: no new line-neutral candidates; stopping.")
+            scope = f" in lines {lines_range[0]}-{lines_range[1]}" if lines_range else ""
+            print(f"# gen {gen}: no new line-neutral candidates{scope}; stopping.")
             break
+        if len(allcand) > len(cand):
+            flo = min(c[3] for c in allcand); fhi = max(c[3] for c in allcand)
+            print(f"# gen {gen}: {len(allcand)} candidates across lines {flo}-{fhi}; "
+                  f"sampled {len(cand)} evenly across the scope (max-cand {max_cand})")
         d = os.path.join(V.ROOT, "out", "varbeam", f"{mod}.{func}", f"gen{gen}")
         write_variants(d, cand)
         runname = f"vb.{mod}.{func}.g{gen}"
@@ -375,6 +415,10 @@ def main():
     ap.add_argument("--max-cand", type=int, default=240, help="candidate cap per generation")
     ap.add_argument("--tokens", default="", help="comma-list of substrings that MUST remain in the "
                     "function body (behaviour tokens); candidates missing any are rejected")
+    ap.add_argument("--lines", default=None, help="restrict operator sites to source lines A-B (physical "
+                    "line numbers in the function's source.c); candidates whose change lands outside are "
+                    "dropped. Use for deep regions of a big function (e.g. InstallQemu's loader loop) that "
+                    "the top-down max-cand never reached.")
     ap.add_argument("--no-recapture", action="store_true",
                     help="reuse the cached capture instead of refreshing it against the current build")
     args = ap.parse_args()
@@ -400,9 +444,14 @@ def main():
           f"beam {args.beam}, gens {args.gens}, unsafe={'on' if args.unsafe else 'off'}")
 
     toks = tuple(t for t in args.tokens.split(",") if t)
+    lines_range = None
+    if args.lines:
+        a, b = args.lines.split("-")
+        lines_range = (int(a), int(b))
+        print(f"# restricting operator sites to source lines {lines_range[0]}-{lines_range[1]}")
     best, orig_fn = beam_search(args.module, args.function, base, s, e, sfunc, ops, tr,
                                 args.snap, args.beam, args.gens, args.allow_line_shift,
-                                args.max_cand, args.unsafe, toks)
+                                args.max_cand, args.unsafe, toks, lines_range)
     if not best:
         print("# no scored variant")
         return 1
