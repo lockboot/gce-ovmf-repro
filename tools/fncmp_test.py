@@ -19,6 +19,10 @@ Each fixture is (module, fn, check) where check asserts on fncmp's output. The t
   PvUefiPkcs7GetSigners (PvUefiLib, 0x7194) resolve to DISTINCT correct image addresses.
 - tiny/chained-neighbour and cold-block-adjacent bounds read a correct delta, not a swept one.
 - the whole adversarial set from work/lane6/notes/claims-audit.md.
+- two SYNTHETIC traps, planted in a temp copy of SecurityStubDxe so they survive later fixes:
+  wrong-callee (a byte-identical call landing on a different function at the same address -- the
+  AllocatePages/AllocateRuntimePages miss) and wrong-field (a rip reference to the right .bss global at
+  the wrong offset -- the Pkcs7 inline-asm +4 miss). Both read EXACT before the fncmp fix.
 """
 import os
 import re
@@ -66,10 +70,11 @@ FIXTURES = [
     ("QemuFwCfgAcpiPlatform", "InstallQemuFwCfgTables", "+0x2", "DIFF",
      lambda o: "bounded by next fn's own prologue, not chained" in o
                and re.search(r"next BlobCompare: 0x[0-9a-f]+ \(unique", o) is not None),
-    ("QemuFwCfgAcpiPlatform", "ApplyPcdWindowOverrides", "+0x0", "DIFF", None),
-    ("SecurityStubDxe", "PvUefiPkcs7GetSigners", "+0xf", "DIFF", None),  # +0xf since G256 (size-query path; was +0x0)
-    ("SecurityStubDxe", "IsCertHashFoundInDbx", "+0x4", "DIFF", None),
-    ("TdxDxe", "TdxDxeEntryPoint", "+0x0", "DIFF", None),  # size-exact since G254 (was +0x2)
+    ("QemuFwCfgAcpiPlatform", "ApplyPcdWindowOverrides", "+0x0", "EXACT", None),  # byte-exact since G259
+    # byte-exact since G265 via the inline-asm siblings (ours); built from the faithful C they are +0xf/+0x4
+    ("SecurityStubDxe", "PvUefiPkcs7GetSigners", "+0x0", "EXACT", None),
+    ("SecurityStubDxe", "IsCertHashFoundInDbx", "+0x0", "EXACT", None),
+    ("TdxDxe", "TdxDxeEntryPoint", "+0x0", "EXACT", None),  # byte-exact since G260 (TdxDxe IDENTICAL)
     # byte-identical / commutative-no-op reads EXACT (sim-based tools lied)
     ("BdsDxe", "OpenFile", "+0x0", "EXACT", None),
     # tiny/chained-neighbour stub resolves to a clean delta
@@ -91,21 +96,25 @@ FIXTURES = [
     ("BdsDxe", "BmGetControllerName", "+0x0", "EXACT", lambda o: "lea target shifted" in o),
     ("QemuFwCfgAcpiPlatform", "InstallCloudHvTablesTdx", "+0x0", "EXACT", lambda o: "lea target shifted" in o),
     # v3 bounding-artifact fixes:
-    # JumpToKernel -- a byte-identical LoadLinuxLib asm stub whose next fn (FallbackEmulationEnabled)
-    # resolves PAST its own successor (StrCaseCmp): non-monotonic next -> unreliable end bound. Must be
-    # UNRESOLVED, never a false -0x76 delta.
-    ("BdsDxe", "JumpToKernel", None, "UNRESOLVED",
-     lambda o: "non-monotonic" in o and "next-fn mis-resolved" in o),
-    # PvUefiX509GetTbsCert -- next fn (PvUefiRequestInPlace) resolves +0x20 late (tiny-twin prologue),
-    # overspilling the window past X509's terminal ret. The body matches built exactly, so v3 trims the
-    # trailing next-fn instructions and reads EXACT (+0x0) with an overspill NOTE. Was a false -0x20.
+    # JumpToKernel -- was a byte-identical LoadLinuxLib asm stub whose next fn (FallbackEmulationEnabled)
+    # resolved PAST its own successor, so fncmp had to read UNRESOLVED (never a false -0x76). Since G261
+    # (StrCaseCmp moved) its next fn is StrCaseCmp, which resolves cleanly: the trap is no longer live and
+    # the stub reads EXACT, bounded by StrCaseCmp's own prologue.
+    ("BdsDxe", "JumpToKernel", "+0x0", "EXACT",
+     lambda o: re.search(r"next StrCaseCmp: 0x[0-9a-f]+ \(unique", o) is not None),
+    # PvUefiX509GetTbsCert -- its next fn used to be PvUefiRequestInPlace, which resolved +0x20 late
+    # (tiny-twin prologue) and overspilled the window; v3 trimmed it and read EXACT with an overspill NOTE
+    # (was a false -0x20). Since G263 its next fn is PvUefiIsConfidential, as in the image, and the window
+    # is clean; it must stay EXACT at the image address 0x7462.
     ("SecurityStubDxe", "PvUefiX509GetTbsCert", "+0x0", "EXACT",
-     lambda o: "overspill" in o and "terminal ret" in o),
+     lambda o: image_start(o) == 0x7462),
     # v3 feature 2 -- position-between-neighbours: a crypt twin whose prologue matches 2 image sites
     # (ambiguous, no unique caller) resolves by lying strictly between its two independently-resolved
     # map neighbours. Was UNRESOLVED pre-v3. (Runs where BOTH neighbours are ambiguous stay UNRESOLVED.)
+    # Since the callee-identity fix (masked call targets in a prologue are verified, not just masked) its
+    # prologue is unique on its own; either way it must land on 0x76e0.
     ("SecurityStubDxe", "SHA384_Init", "+0x0", "EXACT",
-     lambda o: "position between resolved neighbours" in o),
+     lambda o: image_start(o) == 0x76e0),
 ]
 # NOTE on the PvUefiQuery-absent trap: at 60467f5335 R0 (G248) has removed PvUefiQueryFallbackEmulation
 # from our build, so build and image agree (both only have XenGetInfoHOB) and the absent case is no
@@ -115,8 +124,122 @@ FIXTURES = [
 # non-conflation (distinct addresses) and the called-ness-agreement branch of that gate.
 
 
+def _synth(tag, patch):
+    """A throwaway copy of SecurityStubDxe's snapshot files under a temp dir (fncmp reads out/<snap>
+    relative to its CWD) with ONE planted defect applied by patch(built_efi: bytearray, built_s: list,
+    map_path) -> fn_name | None. Returns (tmpdir, fn) or (None, reason)."""
+    import shutil
+    import tempfile
+    src = f"out/{SNAP}"
+    rel = ["SecurityStubDxe.efi", "SecurityStubDxe.map", "diff/SecurityStubDxe.built.s",
+           "diff/SecurityStubDxe.tgt.s", "diff/tgt/SecurityStubDxe.efi"]
+    if not all(os.path.exists(f"{src}/{r}") for r in rel):
+        return None, "run `make asmdiff MOD=SecurityStubDxe` first"
+    tmp = tempfile.mkdtemp(prefix=f"fncmp-{tag}-")
+    for r in rel:
+        os.makedirs(os.path.dirname(f"{tmp}/{src}/{r}"), exist_ok=True)
+        shutil.copy(f"{src}/{r}", f"{tmp}/{src}/{r}")
+    efi = bytearray(open(f"{tmp}/{src}/SecurityStubDxe.efi", "rb").read())
+    s_lines = open(f"{tmp}/{src}/diff/SecurityStubDxe.built.s").read().split("\n")
+    fn = patch(efi, s_lines, f"{tmp}/{src}/SecurityStubDxe.map")
+    open(f"{tmp}/{src}/SecurityStubDxe.efi", "wb").write(efi)
+    open(f"{tmp}/{src}/diff/SecurityStubDxe.built.s", "w").write("\n".join(s_lines))
+    os.utime(f"{tmp}/{src}/diff/SecurityStubDxe.built.s")      # .s newer than .efi: no staleness warning
+    return tmp, fn
+
+
+def _fncmp():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fncmp", os.path.join(HERE, "fncmp.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _map_sym(map_path, name):
+    for ln in open(map_path):
+        f = ln.split()
+        if len(f) == 5 and f[4] == name and f[3] == "1":
+            return int(f[0], 16), int(f[2], 16)
+    return None
+
+
+def plant_wrong_callee(efi, s_lines, map_path):
+    """Blind spot 1 (lookalike callee): make the BUILT AllocatePool push memory type 6 instead of 4, so
+    it is a different function from the image's AllocatePool at the same address. Its callers keep
+    byte-identical `call` instructions; fncmp must still report the caller (GetVariable2) DIFF, because
+    the call lands on a different function in the image. Old fncmp: EXACT (identical bytes skipped)."""
+    fc = _fncmp()
+    a, _ = _map_sym(map_path, "AllocatePool")
+    o = fc.ga.file_off(bytes(efi), a)
+    i = efi.find(b"\x6a\x04", o, o + 8)
+    assert i >= 0, "AllocatePool push $0x4 not found"
+    efi[i + 1] = 0x06
+    return "GetVariable2"
+
+
+def plant_wrong_field(efi, s_lines, map_path):
+    """Blind spot 2 (same global, wrong offset): move ONE rip reference to mRequestWrapper 4 bytes lower
+    inside PvUefiInitRequest (the Pkcs7 inline-asm bug lane3 found: every field offset 4 low). The data
+    is zero-filled .bss on both sides, so a content comparison can't see it; fncmp must report DIFF via
+    the per-global offset census. Old fncmp: EXACT."""
+    import re as _re
+    import struct
+    fc = _fncmp()
+    w, wsz = _map_sym(map_path, "mRequestWrapper")
+    f0, fsz = _map_sym(map_path, "PvUefiInitRequest")
+    pe = bytes(efi)
+    for n, ln in enumerate(s_lines):
+        m = _re.match(r"^\s*([0-9a-f]+):\s+(.*)$", ln)
+        if not m or not (f0 <= int(m[1], 16) < f0 + fsz):
+            continue
+        md = _re.search(r"(-?0x[0-9a-f]+)\(%rip\)", m[2])
+        if not md:
+            continue
+        nxt = next(int(x.split(":")[0], 16) for x in s_lines[n + 1:] if _re.match(r"^\s*[0-9a-f]+:", x))
+        addr, disp = int(m[1], 16), int(md[1], 16)
+        if not (w + 4 <= nxt + disp < w + wsz):
+            continue
+        o = fc.ga.file_off(pe, addr)
+        raw = struct.pack("<i", disp)
+        j = efi.find(raw, o, o + (nxt - addr))
+        if j < 0:
+            continue
+        efi[j:j + 4] = struct.pack("<i", disp - 4)
+        new = f"-0x{-(disp - 4):x}" if disp - 4 < 0 else f"0x{disp - 4:x}"
+        s_lines[n] = ln.replace(md[1] + "(%rip)", new + "(%rip)")
+        return "PvUefiInitRequest"
+    raise AssertionError("no mRequestWrapper field reference in PvUefiInitRequest")
+
+
+SYNTH = [
+    # (tag, planter, expected verdict, reason substring)
+    ("wrong-callee", plant_wrong_callee, "DIFF", "callee-identity"),
+    ("wrong-field", plant_wrong_field, "DIFF", "data-offset:mRequestWrapper"),
+]
+
+
 def main():
     npass = nfail = 0
+    import shutil
+    for tag, planter, exp_v, why in SYNTH:
+        tmp, fn = _synth(tag, planter)
+        if tmp is None:
+            print(f"[FAIL] synthetic {tag}: {fn}")
+            nfail += 1
+            continue
+        r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "fncmp.py"), "SecurityStubDxe", fn, SNAP],
+                           capture_output=True, text=True, cwd=tmp)
+        out = r.stdout + r.stderr
+        ok = verdict(out) == exp_v and why in out
+        print(f"[{'PASS' if ok else 'FAIL'}] synthetic {tag}: SecurityStubDxe/{fn} verdict={verdict(out)}"
+              + ("" if ok else f"  (expected {exp_v} with '{why}')"))
+        if not ok and not os.environ.get("QUIET"):
+            for line in out.splitlines()[:10]:
+                print("      | " + line)
+        npass += ok
+        nfail += not ok
+        shutil.rmtree(tmp, ignore_errors=True)
     # twin cross-check: the two same-shape Pkcs7 functions must resolve to DIFFERENT image addresses
     a = image_start(run("SecurityStubDxe", "Pkcs7GetSigners"))
     b = image_start(run("SecurityStubDxe", "PvUefiPkcs7GetSigners"))

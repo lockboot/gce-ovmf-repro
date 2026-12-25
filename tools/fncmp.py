@@ -29,6 +29,19 @@ Hardening (lane6 review): branch targets are re-derived from the .efi rel bytes 
 the operand displacement, so a stale .s annotation cannot produce a false bt==tt; load_module also
 warns if a .s is older than its .efi.
 
+Identity hardening (lane1, after two silent EXACTs in SecurityStubDxe):
+ - CALLEE IDENTITY: a call/jmp out of the function is checked even when its bytes are identical or its
+   target address is the same: the image may hold a DIFFERENT function at that address (our
+   AllocatePages vs the image's AllocateRuntimePages, both at 0x2d83). The callee's own independently
+   resolved image start must be the image target (else its masked prologue must match there).
+ - VERIFIED MASKING: a masked prologue match (start resolution, callee_at) also checks the masked fields
+   (call targets recursively, intra-function branches, data), so same-shape lookalikes that differ only
+   in a call target (AllocatePages vs AllocatePool) no longer match.
+ - PER-GLOBAL OFFSET CENSUS: a rip reference into a sized map global must move by the same amount as
+   the strict majority of all references to that global; zero-filled .bss can't show a wrong field by
+   content (the Pkcs7 inline-asm mRequestWrapper offsets that were all 4 low).
+ Synthetic fixtures for both in tools/fncmp_test.py.
+
 Known limitations (reported honestly as UNRESOLVED or a categorised DIFF, never a silent wrong EXACT):
  - a lea to a relocated OFFSET TABLE whose base lands at a different sub-word alignment can't always be
    re-aligned, so it reads DIFF even when the body is +0x0 byte-exact (the sweep flags these as a data
@@ -246,7 +259,7 @@ def prologue_fields(bpe, insns, start_idx, k):
     return fields
 
 
-def resolve_start(bpe, tpe, binsns, tbase, tva, ttext, bidx):
+def resolve_start(bpe, tpe, binsns, tbase, tva, ttext, bidx, fns=None):
     """Resolve FN's image start by a UNIQUE masked-prologue match. The prologue length is grown
     (generic push prologues are not unique at 6 insns) until exactly one image site matches, or until
     growing drops the count to 0 (the function diverges that early and is not uniquely anchorable).
@@ -257,7 +270,8 @@ def resolve_start(bpe, tpe, binsns, tbase, tva, ttext, bidx):
         if len(needle) < 8:
             continue
         fields = prologue_fields(bpe, binsns, bidx, k)
-        hits = masked_find(ttext, needle, fields)
+        hits = [h for h in masked_find(ttext, needle, fields)
+                if _verify_masked(bpe, tpe, binsns, bidx, k, tbase + tva + h, fns)]
         if len(hits) == 1:
             return tbase + tva + hits[0], f"unique prologue match ({k} insns)"
         if len(hits) == 0:
@@ -269,7 +283,7 @@ def resolve_start(bpe, tpe, binsns, tbase, tva, ttext, bidx):
     return None, f"prologue matches {prev_hits} image sites even at {prev_k} insns (ambiguous)"
 
 
-def prologue_hits(bpe, tpe, binsns, tbase, tva, ttext, bidx):
+def prologue_hits(bpe, tpe, binsns, tbase, tva, ttext, bidx, fns=None):
     """Image addresses matching FN's masked prologue at the LONGEST prologue length that still had >=1
     hit (the tightest candidate set; 1 element if unique). Used by resolve_between to pick the candidate
     that falls between two independently-resolved neighbours when the prologue alone is ambiguous."""
@@ -279,7 +293,8 @@ def prologue_hits(bpe, tpe, binsns, tbase, tva, ttext, bidx):
         if len(needle) < 8:
             continue
         fields = prologue_fields(bpe, binsns, bidx, k)
-        hits = masked_find(ttext, needle, fields)
+        hits = [h for h in masked_find(ttext, needle, fields)
+                if _verify_masked(bpe, tpe, binsns, bidx, k, tbase + tva + h, fns)]
         if len(hits) == 0:
             break
         best = [tbase + tva + h for h in hits]
@@ -301,7 +316,7 @@ def resolve_between(ctx, bi):
         return None, "neighbours not both independently resolved"
     A_blt = fns[bi][0]
     cands = prologue_hits(ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tbase"], ctx["tva"], ctx["ttext"],
-                          ctx["bpos"][A_blt])
+                          ctx["bpos"][A_blt], ctx["fns"])
     inwin = [c for c in cands if prv < c < nxt]
     if len(inwin) == 1:
         return inwin[0], f"position between resolved neighbours 0x{prv:x} and 0x{nxt:x}"
@@ -328,7 +343,7 @@ def resolve_via_caller(A_blt, bpe, tpe, binsns, tinsns, fns, bpos):
                 continue
             csize = next((s for a, s, n in fns if a == cstart), 0)
             cj = bpos[cstart]
-            c_img, cnote = resolve_start(bpe, tpe, binsns, tbase, tva, ttext, cj)
+            c_img, cnote = resolve_start(bpe, tpe, binsns, tbase, tva, ttext, cj, fns)
             if c_img is None:
                 continue
             # index of this call among the caller's calls (in built body order)
@@ -347,7 +362,7 @@ def resolve_via_caller(A_blt, bpe, tpe, binsns, tinsns, fns, bpos):
                 continue
             cand = tcalls[n][6]
             # confirm FN's own masked prologue sits at cand
-            if callee_at(A_blt, cand, bpe, tpe, binsns, bpos):
+            if callee_at(A_blt, cand, bpe, tpe, binsns, bpos, fns):
                 return cand, f"call-target anchor via {fn_start_name(fns,cstart)} (prologue-confirmed)"
     return None, "no resolvable caller"
 
@@ -384,7 +399,8 @@ def load_module(mod, snap):
     tbase, tva, ttext = section_bytes(tpe)
     bpos = {x[0]: i for i, x in enumerate(binsns)}
     return dict(mod=mod, snap=snap, bpe=bpe, tpe=tpe, fns=fns, binsns=binsns, tinsns=tinsns,
-                tbase=tbase, tva=tva, ttext=ttext, bpos=bpos, idx={n: i for i, (a, s, n) in enumerate(fns)})
+                tbase=tbase, tva=tva, ttext=ttext, bpos=bpos, idx={n: i for i, (a, s, n) in enumerate(fns)},
+                fidx={a: i for i, (a, s, n) in enumerate(fns)}, dsyms=data_symbols(mpath, fns))
 
 
 def resolve_entry(ctx, i, use_between=True):
@@ -404,7 +420,7 @@ def resolve_entry(ctx, i, use_between=True):
         cache[key] = (None, "not in disasm")
         return cache[key]
     a, note = resolve_start(ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tbase"], ctx["tva"], ctx["ttext"],
-                            ctx["bpos"][A_blt])
+                            ctx["bpos"][A_blt], ctx["fns"])
     if a is None:
         a2, n2 = resolve_via_caller(A_blt, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tinsns"],
                                     ctx["fns"], ctx["bpos"])
@@ -525,10 +541,23 @@ def compare_entry(ctx, bi):
             continue
         bb = insn_bytes(ctx["bpe"], bx[0], bx[1])
         tb = insn_bytes(ctx["tpe"], tx[0], tx[1])
+        if ctx.get("_census") is not None:
+            if bx[5] == "rip" and tx[5] == "rip" and bx[4] == tx[4]:
+                ctx["_census"].append((bx[6], tx[6]))
+            continue
         if bb == tb:
+            # identical bytes are NOT proof for a call/jmp out of the function: the same rel32 at the same
+            # address can land on a DIFFERENT function in the image (AllocatePages vs AllocateRuntimePages
+            # at 0x2d83 in SecurityStubDxe). Check callee identity here too.
+            if (bx[5] == "branch" and tx[5] == "branch" and not (A_blt <= bx[6] < A_blt + L_blt)
+                    and not callee_identity(ctx, bx[6], tx[6])):
+                exact = False
+                r["detail"].append((k, bx, tx, "callee-identity"))
+                if r["first_div"] is None:
+                    r["first_div"] = (k, bx, tx, "callee-identity")
             continue
         ok, why = relocated_equal(bx, tx, bb, tb, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tinsns"],
-                                  A_blt, A_img, L_blt, L_img, ctx["fns"], ctx["bpos"])
+                                  A_blt, A_img, L_blt, L_img, ctx["fns"], ctx["bpos"], ctx)
         if ok:
             if why.startswith("offset-table-rebased"):
                 r.setdefault("notes", []).append((k, bx, why))
@@ -617,13 +646,13 @@ def _prefix_exact(bseg, tseg, ctx, A_blt, A_img, L_blt, L_img):
         if bb == tb:
             continue
         ok, _ = relocated_equal(bx, tx, bb, tb, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tinsns"],
-                                A_blt, A_img, L_blt, L_img, ctx["fns"], ctx["bpos"])
+                                A_blt, A_img, L_blt, L_img, ctx["fns"], ctx["bpos"], ctx)
         if not ok:
             return False
     return True
 
 
-def relocated_equal(bx, tx, bb, tb, bpe, tpe, binsns, tinsns, A_blt, A_img, L_blt, L_img, fns, bpos):
+def relocated_equal(bx, tx, bb, tb, bpe, tpe, binsns, tinsns, A_blt, A_img, L_blt, L_img, fns, bpos, ctx=None):
     """True if bx/tx differ ONLY in a rip/rel reference field AND their resolved targets correspond."""
     def L_blt_g():
         return L_blt
@@ -643,18 +672,29 @@ def relocated_equal(bx, tx, bb, tb, bpe, tpe, binsns, tinsns, A_blt, A_img, L_bl
             return False, "non-ref-bytes"
     # targets must correspond
     bt, tt = bx[6], tx[6]
-    if bt == tt:
-        return True, ""                                   # same absolute target (callee/data did not move)
+    if bt == tt and (bx[5] != "branch" or ctx is None or (A_blt <= bt < A_blt + L_blt)):
+        return True, ""                                   # same absolute target (data/label did not move)
     if bx[5] == "branch":
+        # a call/jmp out of the function to the SAME address is not proof either: the image may hold a
+        # different function there (AllocatePages vs AllocateRuntimePages at 0x2d83) -> identity below
         # intra-function label: same offset within the function on both sides
         if (A_blt <= bt < A_blt + L_blt_g()) and (bt - A_blt == tt - A_img):
             return True, ""
         # call/jmp to another function: the image target must be a COPY of the built callee
         name = fn_name_at(fns, bt)
-        if name is not None and callee_at(bt, tt, bpe, tpe, binsns, bpos):
+        if name is not None and (callee_identity(ctx, bt, tt) if ctx is not None
+                                 else callee_at(bt, tt, bpe, tpe, binsns, bpos, fns)):
+            return True, ""
+        # a target that is not a sized map function (an assembler label such as TdVmCallGce inside a
+        # bare .text section): identity by its own masked+verified prologue at tt
+        if name is None and callee_at(bt, tt, bpe, tpe, binsns, bpos, fns):
             return True, ""
         return False, "branch-target"
     else:  # rip data reference: targets correspond if the referenced data is the same global
+        if ctx is not None:
+            off_ok = symbol_offset_ok(ctx, bt, tt)
+            if off_ok is not None and not off_ok[0]:
+                return False, off_ok[1]
         if data_corresponds(bpe, tpe, bt, tt, bx[3]):
             return True, ""
         # v3: a lea to a self-relative offset table whose base is padding-shifted (built `00 cc`,
@@ -830,7 +870,7 @@ def fn_name_at(fns, addr):
     return None
 
 
-def callee_at(bt, tt, bpe, tpe, binsns, bpos):
+def callee_at(bt, tt, bpe, tpe, binsns, bpos, fns=None, depth=2):
     """The image target tt is a COPY of the built callee that starts at bt: compare the built callee's
     masked prologue with the image bytes at tt (same fields zeroed). Direct identity -- does not
     require the callee to be globally unique in the image, only that tt holds that callee's code."""
@@ -849,7 +889,155 @@ def callee_at(bt, tt, bpe, tpe, binsns, bpos):
         for x in range(fo, fo + fl):
             if x < len(cand):
                 cand[x] = 0
-    return bytes(cand) == needle
+    if bytes(cand) != needle:
+        return False
+    return _verify_masked(bpe, tpe, binsns, bj, PROLOGUE_INSNS, tt, fns, depth)
+
+
+def _verify_masked(bpe, tpe, binsns, j0, k, A_t, fns, depth=2):
+    """The masked fields of k built instructions from index j0, laid over the image at A_t, must also
+    correspond -- masking alone lets a lookalike through (AllocatePages and AllocatePool are the same
+    bytes with only the call target masked). Intra-function branches: same rel. Out-of-function
+    branches (even to the same address): the image target holds the same callee (callee_at, recursive
+    to `depth`). rip refs: data_corresponds. fns=None keeps the old masked-only behaviour."""
+    if fns is None:
+        return True
+    own = _fn_bounds(fns, binsns[j0][0])
+    cur = 0
+    for j in range(j0, min(j0 + k, len(binsns))):
+        a, ilen, full, bare, mnem, kind, tgt = binsns[j]
+        if own and a >= own[0] + own[1]:
+            break                                # past the function's end: masked-only, as before
+        bb = insn_bytes(bpe, a, ilen)
+        if bb is None or len(bb) != ilen:
+            break
+        fs = field_span(bb, a, ilen, kind, tgt)
+        if fs:
+            ta = A_t + cur
+            tb = insn_bytes(tpe, ta, ilen)
+            if tb is None or len(tb) != ilen:
+                return False
+            raw = tb[fs[0]:fs[0] + fs[1]]
+            rel = _struct.unpack("<i", raw)[0] if fs[1] == 4 else _struct.unpack("<b", raw)[0]
+            tt = (ta + ilen + rel) & 0xFFFFFFFFFFFFFFFF
+            if kind == "branch":
+                fb = own
+                if fb and fb[0] <= tgt < fb[0] + fb[1]:
+                    if tgt - a != tt - ta:
+                        return False
+                elif depth > 0 and not callee_at(tgt, tt, bpe, tpe, binsns, _bpos(binsns), fns, depth - 1):
+                    return False
+            elif tgt != tt and not data_corresponds(bpe, tpe, tgt, tt, bare):
+                return False
+        cur += ilen
+    return True
+
+
+_BPOS, _BOUNDS = {}, {}
+
+
+def _bpos(binsns):
+    k = id(binsns)
+    if k not in _BPOS:
+        _BPOS[k] = {x[0]: i for i, x in enumerate(binsns)}
+    return _BPOS[k]
+
+
+def _fn_bounds(fns, addr):
+    """(start, size) of the built function containing addr, or None."""
+    import bisect
+    k = id(fns)
+    if k not in _BOUNDS:
+        _BOUNDS[k] = [a for a, s, n in fns]
+    starts = _BOUNDS[k]
+    i = bisect.bisect_right(starts, addr) - 1
+    if i < 0:
+        return None
+    a, s, n = fns[i]
+    return (a, s) if a <= addr < a + s else None
+
+
+def callee_identity(ctx, bt, tt):
+    """A call/jmp to built function bt corresponds to image target tt iff bt's own independently
+    resolved image start IS tt; if bt does not resolve, fall back to callee_at (masked prologue plus
+    recursive field verification)."""
+    i = ctx["fidx"].get(bt)
+    if i is not None:
+        r = resolve_entry(ctx, i)[0]
+        if r is not None:
+            return r == tt
+    return callee_at(bt, tt, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["bpos"], ctx["fns"])
+
+
+def data_symbols(mpath, fns):
+    """[(addr, size, name)] sized non-function symbols from the linker map (globals in .data/.bss/
+    .rodata), address-sorted. Used to tie a rip reference to the global it lands in."""
+    sym = re.compile(r"^\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+\s+([A-Za-z_.$][\w.$]*)$")
+    fstarts = {a for a, s, n in fns}
+    out = []
+    for line in open(mpath):
+        m = sym.match(line)
+        if m:
+            a, sz = int(m[1], 16), int(m[2], 16)
+            if sz and a not in fstarts and not m[3].startswith("."):
+                out.append((a, sz, m[3]))
+    return sorted(set(out))
+
+
+def _data_sym(ctx, addr):
+    import bisect
+    ds = ctx["dsyms"]
+    if "_dstarts" not in ctx:
+        ctx["_dstarts"] = [d[0] for d in ds]
+    i = bisect.bisect_right(ctx["_dstarts"], addr) - 1
+    if i < 0:
+        return None
+    a, s, n = ds[i]
+    return ds[i] if a <= addr < a + s else None
+
+
+def symbol_census(ctx):
+    """{symbol start: Counter(image_target - built_target)} over EVERY aligned rip pair in the module.
+    All correct references to one global move by the same amount, whatever field they touch, so a
+    reference whose delta disagrees with the global's majority touches a different field/offset --
+    zero-filled data (.bss) can't show that by content (the Pkcs7 asm +4 mRequestWrapper offsets)."""
+    if "_symcensus" in ctx:
+        return ctx["_symcensus"]
+    from collections import Counter, defaultdict
+    ctx["_census"] = []
+    try:
+        for bi in range(len(ctx["fns"])):
+            compare_entry(ctx, bi)
+        pairs = ctx["_census"]
+    finally:
+        ctx["_census"] = None
+    cen = defaultdict(Counter)
+    for bt, tt in pairs:
+        s = _data_sym(ctx, bt)
+        if s is not None:
+            cen[s[0]][tt - bt] += 1
+    ctx["_symcensus"] = cen
+    return cen
+
+
+def symbol_offset_ok(ctx, bt, tt):
+    """None if bt is not inside a known global (no opinion). Else (ok, why): ok iff tt - bt equals the
+    strict-majority delta of all references to that global; no strict majority -> not ok (ambiguous)."""
+    if ctx.get("_census") is not None:          # census pass in progress: no opinion (no recursion)
+        return None
+    s = _data_sym(ctx, bt)
+    if s is None:
+        return None
+    c = symbol_census(ctx).get(s[0])
+    if not c:
+        return None
+    (d, n), = c.most_common(1)
+    tot = sum(c.values())
+    if 2 * n <= tot:
+        return False, f"data-offset-ambiguous:{s[2]}"
+    if tt - bt != d:
+        return False, f"data-offset:{s[2]}+0x{bt - s[0]:x}"
+    return True, ""
 
 
 if __name__ == "__main__":
