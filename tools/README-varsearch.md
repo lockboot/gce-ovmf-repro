@@ -117,3 +117,31 @@ change (e.g. a PvUefiLib `.inf` edit like B94/B97), also `rm -rf edk2/Build/Ovmf
 clean-build -- AutoGen does NOT invalidate on INF edits, so a plain rebuild can leave stale
 AutoGen.h/PCD values and the single-TU rebuild will not reproduce the module. Trust a sweep only
 when the GATE prints EXACT.
+
+## sim is single-TU disassembly text, NOT the published byte total -- VERIFY every hit (lane6, 2026-12-25)
+
+The `sim` column is `difflib.SequenceMatcher(target_normalized_disasm, variant_normalized_disasm).ratio()`
+computed on the **single-TU `v.obj` disassembly** (variants.py line ~531), NOT on the final linked
+.efi and NOT on the module ndiff. Two consequences the lanes must guard against:
+
+1. **A sim gain can be a NO-OP in the real build.** Commutative operand flips are IDENTICAL IR in
+   clang -- `X == NULL` <-> `NULL == X`, `A > B` <-> `B < A` -- and link to a **byte-identical .efi**.
+   Yet the sweep reports a sim GAIN for them, because the flip changes the operand ORDER in the
+   disassembly *text* that SequenceMatcher scores, even though the emitted code is unchanged.
+   Measured examples (tip 60467f5335): IsCert `DbxSize > 0` -> `0 < DbxSize` scored sim 0.788 ->
+   0.887; Pkcs7 `CertStack == NULL` -> `NULL == CertStack` scored 0.722 -> 0.812. BOTH produced a
+   SecurityStubDxe.efi whose SHA-256 is byte-identical to baseline (ndiff 23351 and TOTAL 115566
+   unchanged). The .obj hash changed (debug/line info only); the .efi did not.
+
+2. **The GATE only validates `_orig`, not each variant.** The `GATE (_orig vs our build): ... EXACT`
+   line confirms the BASELINE single-TU compile matches the full build. It does NOT re-check that a
+   VARIANT's single-TU compile matches that variant's full build. A variant whose standalone compile
+   diverges from the integrated build (surrounding ASSERT/DEBUG/PCD context canonicalises differently)
+   will carry a single-TU sim that the real build does not reflect.
+
+**Rule: never treat a varbeam/variants hit as real on `sim` alone.** A hit counts only if a full
+`make build` + `make metrics` shows the module **ndiff drop** (and, for a claimed byte-identical or
+size-exact win, the linked **`.efi` SHA-256**, or the per-module `.obj` hash, actually changes toward
+the target). `bytes-exact=YES` in the report is trustworthy (it is a masked-byte compare); the
+`sim` float is only a ranking heuristic and must be ndiff-verified. Commutative flips are identical
+IR -- never a real win; skip them.
