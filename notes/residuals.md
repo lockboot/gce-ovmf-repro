@@ -3,7 +3,7 @@
 Tip: fork **54758ac80b** / main **a8bfb70**  (refreshed 2026-12-25, lane5)
 Target: `gce-ovmf-tdx-624ac419` (2026-07-31, cl=957008435)
 
-**8 of 1194 functions non-exact.** Gate {IDENTICAL:100, DIFF:4, REBASED:15}.
+**7 of 1194 functions non-exact.** Gate {IDENTICAL:100, DIFF:4, REBASED:15}.
 163183 differing bytes across 4 DIFF modules (the byte total is displacement-dominated — a
 few size-off functions shift the exact remainder; the primary metric is the non-exact function
 count, which is 8).
@@ -16,8 +16,8 @@ per-function comparator): own-size delta (built − image) and positional-diverg
 |---|--------|----------|----------|-----|-------|----------|
 | 1 | BdsDxe | ReadFileToNewBuffer | −0x4 | 57 | lane3 | param reseat + Done-check order + a return mov chain |
 | 2 | BdsDxe | FindBootCsvWithinDirectory | −0xe | 144 | lane5 | SCEV up-vs-down counter + rsi→rdi bridge; GROW needed |
-| 3 | BdsDxe | ParseCsvAndAddBootOption | +0x0 | 3 | lane2 | size-exact; 3 scheduling-level insns (Status slot, loop order, tail jmp) |
-| 4 | QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | +0x0 | 9 | lane2/lane6 | size-exact; small register/compare residue after G253 |
+| 3 | BdsDxe | ParseCsvAndAddBootOption | +0x0 | 3 | lane2/lane3 | size-exact; 3 scheduling insns (Status slot, loop increment order, tail jmp); lane3 holds a varbeam-confirmed increment-order swap that retires one (3→2) |
+| 4 | QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | EXACT | 0 | lane3 | **byte-exact at G259** (declaration order + bus update order, found by varbeam) |
 | 5 | QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | +0x2 | 1804 | lane6/lane5 | r13-vs-r12 cursor SIB knife-edge vs +53 shuffle insns |
 | 6 | SecurityStubDxe | PvUefiPkcs7GetSigners | +0xf | 139 | lane2/lane5 | greedy packs 8/8 callee-saved; ours evicts 2 (frame 0x58 vs 0x48) |
 | 7 | SecurityStubDxe | IsCertHashFoundInDbx | +0x4 | 119 | lane5 | F1 cleanup-sink vs F2 IsFound-spill = opposite demands on one edge |
@@ -53,9 +53,11 @@ search (decomp-permuter + fncmp scorer, survey item 6) with loop-shape operators
 
 ### 3. ParseCsvAndAddBootOption (BdsDxe / FallbackEmulationLib.c) — +0x0, 3 div
 Size-exact after G249 (success-path `Status = EFI_SUCCESS`). Verified facts: DEBUG logs
-`(UINT32)Option.OptionNumber`; CSV error-dump args `(UINT8)*Ptr` then `*Ptr`. Residual = 3
-scheduling-level insns (Status store slot, loop countdown vs Index/Ptr increment order, tail jmp) —
-no isolated lever yet. Owner lane2 (running varbeam). Ledger: [[fallback-emulation-levers]] (G202);
+`(UINT32)Option.OptionNumber`; CSV error-dump args `(UINT8)*Ptr` then `*Ptr`. Residual = 3 scheduling insns (Status store slot, loop increment order, tail jmp). varbeam (upgraded,
+mut_ivorder) found and confirmed (real build + fncmp + cfgdiff) that swapping the Dump-loop increment
+`Index++, Ptr++` -> `Ptr++, Index++` retires the increment-order insn: +0x0, 3 -> 2 divergent, size-exact,
+pin-free, line-neutral; lane3 holds it (work/lane3/parsecsv-latch-2div.patch). Open: the last 2 are the LSR
+expansion order; no source reorder in varbeam's space reaches it. Owner lane2/lane3. Ledger: [[fallback-emulation-levers]] (G202);
 work/lane5/notes/dossiers/BdsDxe-ParseCsvAndAddBootOption.review.md.
 
 ### 4. ApplyPcdWindowOverrides (QemuFwCfgAcpiPlatform) — +0x0, 9 div
