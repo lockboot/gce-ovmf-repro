@@ -3,7 +3,7 @@
 Tip: fork **54758ac80b** / main **a8bfb70**  (refreshed 2026-12-25, lane5)
 Target: `gce-ovmf-tdx-624ac419` (2026-07-31, cl=957008435)
 
-**7 of 1194 functions non-exact.** Gate {IDENTICAL:100, DIFF:4, REBASED:15}.
+**6 of 1068 functions non-exact.** Gate {IDENTICAL:100, DIFF:4, REBASED:15}.
 163183 differing bytes across 4 DIFF modules (the byte total is displacement-dominated — a
 few size-off functions shift the exact remainder; the primary metric is the non-exact function
 count, which is 8).
@@ -21,7 +21,7 @@ per-function comparator): own-size delta (built − image) and positional-diverg
 | 5 | QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | +0x2 | 1804 | lane6/lane5 | r13-vs-r12 cursor SIB knife-edge vs +53 shuffle insns |
 | 6 | SecurityStubDxe | PvUefiPkcs7GetSigners | +0xf | 139 | lane2/lane5 | greedy packs 8/8 callee-saved; ours evicts 2 (frame 0x58 vs 0x48) |
 | 7 | SecurityStubDxe | IsCertHashFoundInDbx | +0x4 | 119 | lane5 | F1 cleanup-sink vs F2 IsFound-spill = opposite demands on one edge |
-| 8 | TdxDxe | TdxDxeEntryPoint | +0x0 | 2 | lane6 | size-exact; 2 insns (const-hoist / topology handler split) |
+| 8 | TdxDxe | TdxDxeEntryPoint | EXACT | 0 | lane3 | **byte-exact at G260** (topology check reads TDCS_CTL into SysReturnData, as the image; TdxDxe IDENTICAL) |
 
 ---
 
