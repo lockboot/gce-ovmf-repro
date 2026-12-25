@@ -156,6 +156,37 @@ def _require_faithful(meta, cdir):
     return m
 
 
+def method_is_raw_faithful(meta, cdir, method):
+    """Does `method`'s emit->cc roundtrip reproduce the real build's FN byte-for-byte? Used to gate
+    `cc --mid`: forcing the middle-end re-run ("reopt") is only trustworthy where reopt is RAW-faithful."""
+    fn = meta["function"]
+    built = os.path.join(cdir, "built.obj")
+    ll = _emit_pristine(meta, cdir)
+    obj = os.path.join(cdir, f"rtchk_{method}.obj")
+    cmd = _xform(meta, cdir, "cc", V.cpath(ll), V.cpath(obj), method=method)
+    V.docker(f"set -e\n{cmd}\n", V.SNAP)
+    if not os.path.exists(obj):
+        return False
+    try:
+        rb, _, _ = V.elf_function(obj, fn)
+        bb, _, _ = V.elf_function(built, fn)
+        return rb == bb
+    except SystemExit:
+        return False
+
+
+def _require_mid(meta, cdir):
+    """Gate for `cc --mid`: force the -Oz middle end ("reopt") so weight/branch_weights edits in the IR
+    are actually acted on, but ONLY where that re-run is RAW-faithful for this function; else abort."""
+    if not method_is_raw_faithful(meta, cdir, "reopt"):
+        sys.exit(f"[irlab cc --mid] reopt (middle-end re-run) is NOT RAW-faithful for "
+                 f"{meta['module']}.{meta['function']}: re-running -Oz on the emitted IR does not "
+                 f"reproduce the real build, so a middle-end (weight) experiment cannot be trusted here. "
+                 f"Plain `cc` (codegen-only) is faithful for this function but ignores middle-end-only "
+                 f"edits like branch_weights.")
+    return "reopt"
+
+
 def _compare(obj_host, built_obj, fn):
     rb, rm, _ = V.elf_function(obj_host, fn)
     bb, bm, _ = V.elf_function(built_obj, fn)
@@ -222,7 +253,10 @@ def _compare_image(meta, cdir, obj_host, fn, diff_out=None):
 
 def cmd_cc(a):
     meta, cdir = _ctx(a.module, a.function)
-    method = _require_faithful(meta, cdir)   # HARD GATE: aborts if neither cc method reproduces the build
+    if getattr(a, "mid", False):
+        method = _require_mid(meta, cdir)    # force the -Oz middle end (weight experiments), gated on reopt
+    else:
+        method = _require_faithful(meta, cdir)   # HARD GATE: aborts if neither cc method reproduces the build
     obj = os.path.join(cdir, "irlab.obj")
     _cc_to_obj(meta, cdir, a.ll, obj, method)
     fn = a.fn or a.function
@@ -372,6 +406,9 @@ def main():
     c = sub.add_parser("cc"); c.add_argument("module"); c.add_argument("function"); c.add_argument("ll")
     c.add_argument("--fn"); c.add_argument("--vs-image", action="store_true",
                    help="compare FN against the IMAGE bytes (provisional rrdiff anchoring) instead of our build")
+    c.add_argument("--mid", "--reopt", dest="mid", action="store_true",
+                   help="run the -Oz MIDDLE END on the edited IR (reopt) so middle-end-only edits like "
+                        "branch_weights take effect; gated on reopt being RAW-faithful for this function")
     c.set_defaults(handler=cmd_cc)
     r = sub.add_parser("roundtrip"); r.add_argument("module"); r.add_argument("function")
     r.add_argument("--also", default=""); r.add_argument("--recapture", action="store_true"); r.set_defaults(handler=cmd_roundtrip)
