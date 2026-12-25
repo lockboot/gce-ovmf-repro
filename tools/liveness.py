@@ -218,9 +218,22 @@ def main():
         if r>best[0]: best=(r,i)
     wi=best[1]
     t=load(f"{D}/{a.mod}.tgt.s", int(tadr[wi],16), int(tadr[min(wi+len(bbody),len(tadr)-1)],16)+1)
+    # Bound the target window at the function end. The window length is taken from the built
+    # body, but the target fn can be shorter (our build has extra insns), so the raw window
+    # overruns into the next function and miscounts its first call. Truncate at the first
+    # ret/hlt/ud2 immediately followed by a prologue (push %rXX / sub $imm,%rsp / endbr), which
+    # is a function boundary. (ours)
+    def _is_prologue(mn, op):
+        return mn.startswith("push") or mn in ("endbr64", "endbr32") or (mn.startswith("sub") and "%rsp" in op)
+    for j in range(len(t)-1):
+        if t[j][1] in ("ret", "retq", "hlt", "ud2") and _is_prologue(t[j+1][1], t[j+1][2]):
+            t=t[:j+1]; break
     bl,bc,_=analyze(b); tl,tc,_=analyze(t)
     print(f"# {a.mod}:{a.fn}  built {len(b)}i {len(bc)}calls frame 0x{frame_size(b):x} saves {prologue_saves(b)}")
     print(f"#            target {len(t)}i {len(tc)}calls frame 0x{frame_size(t):x} saves {prologue_saves(t)}")
+    if len(bc) != len(tc):
+        print(f"# WARN: built/target call counts differ ({len(bc)} vs {len(tc)}); target window may still "
+              f"mis-bound (overrun into a neighbour, or a real extra call). Verify the fn end by hand.")
     dw=dwarf_lines(a.mod, lo, hi)
     print(f"# per-call live-across callee-saved (aligned by call order; * = differs):")
     for k in range(max(len(bc),len(tc))):
