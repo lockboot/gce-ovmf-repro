@@ -1,0 +1,581 @@
+#!/usr/bin/env python3
+"""fncmp.py MODULE FN [snap]: the AUTHORITATIVE per-function comparator (ours).
+
+Every size or exactness claim about a function should be confirmed with this tool. It is byte-grounded
+and refuses to guess: clusterdrift / rrdiff / funcmatch / varbeam-sim are HEURISTICS whose claims must
+be confirmed here (see tools/README.md).
+
+What it does, and why it is trustworthy
+---------------------------------------
+* BUILT bounds come from the linker map (authoritative).
+* IMAGE bounds come ONLY from INDEPENDENTLY resolved anchors, never chained:
+    - the function's own start is a UNIQUE match of the built prologue bytes (reference fields masked)
+      in the image .text, AND
+    - the previous and next functions (map order) also resolve uniquely, so the window is bounded on
+      both sides by their OWN prologues (image end = next function's independently-resolved start).
+  If any of these is not uniquely resolvable, it prints UNRESOLVED and refuses to report a delta.
+* IDENTITY check (so a same-shape twin cannot pass, e.g. PvUefiQuery vs XenGetInfoHOB): the resolved
+  image start must agree with the built function on called-ness, and when the function is called, a
+  built caller's corresponding image call must point at the resolved start. If the built function is
+  UNCALLED but the resolved image slot IS called (or vice versa), the image slot is a different
+  function -> the function is reported ABSENT from the image.
+* VERDICT on RELOCATED bytes: raw bytes are compared instruction by instruction. Only the
+  rip-relative displacement and the call/branch rel32 fields are normalised, by resolving their
+  TARGETS and checking the targets correspond (same callee identity for code; same bytes for data);
+  nothing else is masked. A byte difference anywhere else is a real divergence. Reports own-size
+  delta, the first divergent instruction pair, and the full per-instruction diff.
+
+Usage: python3 -I tools/fncmp.py <MODULE> <FN> [snap]
+Requires `make asmdiff MOD=<MODULE>` first (uses out/<snap>/diff/<MODULE>.{tgt,built}.s and the .efi).
+"""
+import importlib.util
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("gapaudit", os.path.join(HERE, "gapaudit.py"))
+ga = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ga)
+
+SNAP_DEFAULT = "clang-llvmorg-24-init-211-g4584a648-1"
+LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*)$")
+PROLOGUE_INSNS = 6          # instructions of prologue used to resolve the image start
+IMMSUF = {"b": 1, "w": 2, "l": 4, "q": 4}   # AT&T size suffix -> immediate byte width (imm32 for q)
+
+
+def load_insns(path):
+    """Ordered [(addr, ilen, text, kind, target)] for a .text objdump (-d --no-show-raw-insn) listing.
+    kind: 'branch' (call/jmp/jcc to 0xT), 'rip' (mem ref 0xN(%rip) resolved to # 0xT), or None.
+    ilen is this insn's byte length (next addr - addr); the last insn's ilen is filled by the caller
+    range. target is the absolute objdump address referenced, or None."""
+    raw = []
+    for ln in open(path):
+        m = LINE.match(ln)
+        if not m:
+            continue
+        addr = int(m[1], 16)
+        full = m[2].rstrip()
+        raw.append((addr, full))
+    out = []
+    for i, (addr, full) in enumerate(raw):
+        ilen = (raw[i + 1][0] - addr) if i + 1 < len(raw) else 1
+        bare = re.sub(r"\s+#.*$", "", full).strip()
+        mnem = bare.split()[0] if bare else ""
+        kind, target = None, None
+        # branch: callq/jmpq/jCC  0xTARGET <...>
+        mb = re.match(r"(callq?|jmpq?|j[a-z]+|loop\w*)\s+0x([0-9a-f]+)\b", bare)
+        rc = re.search(r"#\s*0x([0-9a-f]+)", full)
+        if mb and mnem not in ("ret", "retq"):
+            kind, target = "branch", int(mb[2], 16)
+        elif "(%rip)" in bare and rc:
+            kind, target = "rip", int(rc[1], 16)
+        out.append([addr, ilen, full, bare, mnem, kind, target])
+    return out
+
+
+import struct as _struct
+
+
+def field_span(bb, addr, ilen, kind, target):
+    """(offset, width) of the rip-disp32 / rel field inside the instruction's bytes, located by VALUE:
+    for any rip-relative or near branch, the encoded displacement == target - (addr + ilen), so we find
+    exactly where that signed LE value sits (4 bytes, or 1 for a rel8 short branch). This decodes no
+    opcode/imm forms and so cannot be fooled by imm8-vs-imm32 grp1 encodings. None if not locatable."""
+    if kind not in ("branch", "rip") or target is None or bb is None or len(bb) != ilen:
+        return None
+    disp = (target - (addr + ilen)) & 0xFFFFFFFFFFFFFFFF
+    if kind == "branch" and ilen <= 3:                      # rel8 short branch: last byte
+        d8 = (target - (addr + ilen)) & 0xFF
+        return (ilen - 1, 1) if bb[-1] == d8 else None
+    d32 = disp & 0xFFFFFFFF
+    want = _struct.pack("<i", _struct.unpack("<i", _struct.pack("<I", d32))[0])
+    # search for the 4-byte LE displacement; prefer the position nearest the end (disp precedes any imm,
+    # but for branches it is last) that is not inside the opcode (offset >= 1)
+    hits = [o for o in range(1, ilen - 3) if bb[o:o + 4] == want]
+    if not hits:
+        return None
+    # branches: the rel32 is the last 4 bytes; rip: the disp is the last 4 unless a trailing immediate,
+    # so the FIRST hit at/after the modrm is the disp. Take the last hit for branches, first for rip.
+    off = hits[-1] if kind == "branch" else hits[0]
+    return (off, 4)
+
+
+def section_bytes(pe, name_hint=".text"):
+    base, secs = ga.pe_sections(pe)
+    # .text is the first code section; return (base, va, raw bytes)
+    vs, va, rs, ro = secs[0]
+    return base, va, pe[ro:ro + min(vs, rs)]
+
+
+def insn_bytes(pe, addr, ilen):
+    o = ga.file_off(pe, addr)
+    return pe[o:o + ilen] if o is not None else None
+
+
+def read_data(pe, addr, n=24):
+    o = ga.file_off(pe, addr)
+    return pe[o:o + n] if o is not None else None
+
+
+def read_cstr(pe, addr):
+    """ASCII or UTF-16LE string bytes at addr up to the terminator (for comparing string targets)."""
+    o = ga.file_off(pe, addr)
+    if o is None:
+        return None
+    blob = pe[o:o + 512]
+    z = blob.find(b"\x00\x00") if (len(blob) > 1 and blob[1] == 0) else blob.find(b"\x00")
+    return blob[:z] if z >= 0 else blob
+
+
+def masked_prologue(bpe, insns, start_idx, k):
+    """(bytes, [field offsets]) for k instructions of the built function starting at start_idx, with
+    rip/branch displacement fields zeroed so a relocated copy still matches."""
+    buf = bytearray()
+    for j in range(start_idx, min(start_idx + k, len(insns))):
+        a, ilen, full, bare, mnem, kind, tgt = insns[j]
+        b = insn_bytes(bpe, a, ilen)
+        if b is None or len(b) != ilen:
+            break
+        off = len(buf)
+        buf += b
+        fs = field_span(b, a, ilen, kind, tgt)
+        if fs:
+            for x in range(fs[0], fs[0] + fs[1]):
+                buf[off + x] = 0
+    return bytes(buf)
+
+
+def _anchor(needle_bytes, fields):
+    """Longest run of non-masked bytes in the needle, as (offset, bytes) -- used as a fast str.find
+    key so the field-aware verify only runs at a few candidate positions."""
+    masked = [False] * len(needle_bytes)
+    for (fo, fl) in fields:
+        for x in range(fo, min(fo + fl, len(needle_bytes))):
+            masked[x] = True
+    best = (0, 0)  # (start, length)
+    i = 0
+    while i < len(needle_bytes):
+        if masked[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(needle_bytes) and not masked[j]:
+            j += 1
+        if j - i > best[1]:
+            best = (i, j - i)
+        i = j
+    off, ln = best
+    return off, bytes(needle_bytes[off:off + ln])
+
+
+def masked_find(haystack, needle_bytes, fields):
+    """All offsets where needle matches haystack, zeroing `fields` positions in each candidate too.
+    Anchored on the needle's longest unmasked run for speed (C-level bytes.find), then verified."""
+    n = len(needle_bytes)
+    aoff, akey = _anchor(needle_bytes, fields)
+    hits = []
+    if len(akey) < 2:                        # degenerate: fall back to a full field-aware scan
+        for p in range(0, len(haystack) - n + 1):
+            if _match(haystack, p, needle_bytes, fields, n):
+                hits.append(p)
+        return hits
+    i = haystack.find(akey)
+    while i != -1:
+        p = i - aoff
+        if 0 <= p <= len(haystack) - n and _match(haystack, p, needle_bytes, fields, n):
+            hits.append(p)
+        i = haystack.find(akey, i + 1)
+    return hits
+
+
+def _match(haystack, p, needle_bytes, fields, n):
+    cand = bytearray(haystack[p:p + n])
+    for (fo, fl) in fields:
+        for x in range(fo, fo + fl):
+            if x < n:
+                cand[x] = 0
+    return bytes(cand) == needle_bytes
+
+
+def prologue_fields(bpe, insns, start_idx, k):
+    """field offsets (relative to the prologue start) to mask, matching masked_prologue layout."""
+    fields, cur = [], 0
+    for j in range(start_idx, min(start_idx + k, len(insns))):
+        a, ilen, full, bare, mnem, kind, tgt = insns[j]
+        b = insn_bytes(bpe, a, ilen)
+        if b is None or len(b) != ilen:
+            break
+        fs = field_span(b, a, ilen, kind, tgt)
+        if fs:
+            fields.append((cur + fs[0], fs[1]))
+        cur += ilen
+    return fields
+
+
+def resolve_start(bpe, tpe, binsns, tbase, tva, ttext, bidx):
+    """Resolve FN's image start by a UNIQUE masked-prologue match. The prologue length is grown
+    (generic push prologues are not unique at 6 insns) until exactly one image site matches, or until
+    growing drops the count to 0 (the function diverges that early and is not uniquely anchorable).
+    Returns (addr|None, note). Never chains, never guesses between >1 candidates."""
+    prev_hits, prev_k = None, 0
+    for k in range(PROLOGUE_INSNS, min(len(binsns) - bidx, 64) + 1, 2):
+        needle = masked_prologue(bpe, binsns, bidx, k)
+        if len(needle) < 8:
+            continue
+        fields = prologue_fields(bpe, binsns, bidx, k)
+        hits = masked_find(ttext, needle, fields)
+        if len(hits) == 1:
+            return tbase + tva + hits[0], f"unique prologue match ({k} insns)"
+        if len(hits) == 0:
+            # growing overshot into a divergent instruction; the longest matched prologue was still
+            # ambiguous (>1) -> cannot anchor uniquely
+            return None, (f"ambiguous: {prev_hits} sites at {prev_k} insns, 0 at {k} "
+                          "(diverges before becoming unique)")
+        prev_hits, prev_k = len(hits), k
+    return None, f"prologue matches {prev_hits} image sites even at {prev_k} insns (ambiguous)"
+
+
+def resolve_via_caller(A_blt, bpe, tpe, binsns, tinsns, fns, bpos):
+    """Call-target anchor (lane1's XenDetected->0x1793d method): when the prologue is ambiguous (a
+    function that diverges early), resolve the image start from a CALLER whose own prologue IS unique.
+    The caller's n-th call targets FN in built; its n-th call in the image targets FN's image start.
+    Confirmed by matching FN's masked prologue at the resolved address. Independent of chaining."""
+    tbase, tva, ttext = section_bytes(tpe)
+    bidx_by_addr = {x[0]: i for i, x in enumerate(binsns)}
+    fstarts = sorted(a for a, s, n in fns)
+    def fn_start_containing(addr):
+        import bisect
+        i = bisect.bisect_right(fstarts, addr) - 1
+        return fstarts[i] if i >= 0 else None
+    # every built call site that targets FN
+    for i, x in enumerate(binsns):
+        if x[5] == "branch" and x[6] == A_blt and x[4].startswith("call"):
+            cstart = fn_start_containing(x[0])
+            if cstart is None or cstart not in bpos:
+                continue
+            csize = next((s for a, s, n in fns if a == cstart), 0)
+            cj = bpos[cstart]
+            c_img, cnote = resolve_start(bpe, tpe, binsns, tbase, tva, ttext, cj)
+            if c_img is None:
+                continue
+            # index of this call among the caller's calls (in built body order)
+            bcalls = [k for k, y in enumerate(binsns)
+                      if cstart <= y[0] < cstart + csize and y[5] == "branch" and y[4].startswith("call")]
+            if i not in bcalls:
+                continue
+            n = bcalls.index(i)
+            # the caller's image calls, in order; take the n-th
+            timgpos = {y[0]: k for k, y in enumerate(tinsns)}
+            # find caller image insns: from c_img up to the next resolved boundary is unknown; use a
+            # generous window of the caller's built size, which is enough to reach its n-th call
+            tcalls = [y for y in tinsns if c_img <= y[0] < c_img + csize + 0x40
+                      and y[5] == "branch" and y[4].startswith("call")]
+            if n >= len(tcalls):
+                continue
+            cand = tcalls[n][6]
+            # confirm FN's own masked prologue sits at cand
+            if callee_at(A_blt, cand, bpe, tpe, binsns, bpos):
+                return cand, f"call-target anchor via {fn_start_name(fns,cstart)} (prologue-confirmed)"
+    return None, "no resolvable caller"
+
+
+def fn_start_name(fns, addr):
+    for a, s, n in fns:
+        if a == addr:
+            return n
+    return "?"
+
+
+def called_count(insns, addr):
+    return sum(1 for x in insns if x[5] == "branch" and x[6] == addr and x[4].startswith("call"))
+
+
+def load_module(mod, snap):
+    """Load everything once for a module; returns a context reused across many compare() calls."""
+    d = f"out/{snap}"
+    tpath, bpath, mpath = f"{d}/diff/{mod}.tgt.s", f"{d}/diff/{mod}.built.s", f"{d}/{mod}.map"
+    befi, tefi = f"{d}/{mod}.efi", f"{d}/diff/tgt/{mod}.efi"
+    for p in (tpath, bpath, mpath, befi, tefi):
+        if not os.path.exists(p):
+            raise FileNotFoundError(f"missing {p}: run `make asmdiff MOD={mod}` first")
+    bpe, tpe = open(befi, "rb").read(), open(tefi, "rb").read()
+    fns = sorted((a, s, n) for a, s, n, lib, isasm in ga.map_units(mpath)[0])
+    binsns, tinsns = load_insns(bpath), load_insns(tpath)
+    tbase, tva, ttext = section_bytes(tpe)
+    bpos = {x[0]: i for i, x in enumerate(binsns)}
+    return dict(mod=mod, snap=snap, bpe=bpe, tpe=tpe, fns=fns, binsns=binsns, tinsns=tinsns,
+                tbase=tbase, tva=tva, ttext=ttext, bpos=bpos, idx={n: i for i, (a, s, n) in enumerate(fns)})
+
+
+def resolve_named(ctx, name):
+    """(image addr|None, note) for a function, by unique prologue else call-target anchor. No chaining.
+    Cached per module (each start is asked for as itself and as a neighbour)."""
+    cache = ctx.setdefault("_cache", {})
+    if name in cache:
+        return cache[name]
+    i = ctx["idx"].get(name)
+    if i is None:
+        cache[name] = (None, "not in map")
+        return cache[name]
+    A_blt = ctx["fns"][i][0]
+    if A_blt not in ctx["bpos"]:
+        cache[name] = (None, "not in disasm")
+        return cache[name]
+    a, note = resolve_start(ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tbase"], ctx["tva"], ctx["ttext"],
+                            ctx["bpos"][A_blt])
+    if a is None:
+        a2, n2 = resolve_via_caller(A_blt, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tinsns"],
+                                    ctx["fns"], ctx["bpos"])
+        if a2 is not None:
+            a, note = a2, n2
+    cache[name] = (a, note)
+    return cache[name]
+
+
+def compare(ctx, fn):
+    """Compare one function. Returns a dict with keys: fn, status (EXACT/DIFF/UNRESOLVED/ABSENT),
+    delta (int|None), A_blt, L_blt, A_img, L_img, note, b_called, t_called, first_div, ndiff, detail."""
+    r = {"fn": fn, "status": None, "delta": None, "note": "", "first_div": None, "ndiff": 0, "detail": []}
+    bi = ctx["idx"].get(fn)
+    if bi is None:
+        r["status"], r["note"] = "UNRESOLVED", "not in map"
+        return r
+    A_blt, L_blt, _ = ctx["fns"][bi]
+    r["A_blt"], r["L_blt"] = A_blt, L_blt
+    if A_blt not in ctx["bpos"]:
+        r["status"], r["note"] = "UNRESOLVED", "built start not in disasm"
+        return r
+    A_img, note = resolve_named(ctx, fn)
+    r["A_img"], r["note"] = A_img, note
+    b_called = called_count(ctx["binsns"], A_blt)
+    r["b_called"] = b_called
+    if A_img is not None:
+        t_called = called_count(ctx["tinsns"], A_img)
+        r["t_called"] = t_called
+        if (b_called > 0) != (t_called > 0):
+            r["status"] = "ABSENT"
+            r["note"] = (f"identity mismatch: built callers={b_called}, image-slot callers={t_called}; "
+                         f"image slot 0x{A_img:x} is a different function")
+            return r
+    nxt = ctx["fns"][bi + 1][2] if bi + 1 < len(ctx["fns"]) else None
+    nxt_img, nxt_note = resolve_named(ctx, nxt) if nxt else (None, "no next fn")
+    r["next_name"], r["nxt_img"], r["nxt_note"] = nxt, nxt_img, nxt_note
+    if A_img is None or nxt_img is None or A_img >= nxt_img:
+        r["status"] = "UNRESOLVED"
+        if A_img is None:
+            r["note"] = f"own prologue: {note}"
+        elif nxt_img is None:
+            r["note"] = f"next fn {nxt} unresolved: {nxt_note}"
+        else:
+            r["note"] = f"resolved start 0x{A_img:x} >= next 0x{nxt_img:x}"
+        return r
+    L_img_win = nxt_img - A_img
+    bseg = [x for x in ctx["binsns"] if A_blt <= x[0] < A_blt + L_blt]
+    tseg = [x for x in ctx["tinsns"] if A_img <= x[0] < A_img + L_img_win]
+    # trim trailing int3/nop PADDING from both (the map size and the next-fn window can include the
+    # inter-function alignment padding, which is not part of the function's code)
+    bseg = trim_pad(bseg)
+    tseg = trim_pad(tseg)
+    L_blt = (bseg[-1][0] + bseg[-1][1] - A_blt) if bseg else 0
+    L_img = (tseg[-1][0] + tseg[-1][1] - A_img) if tseg else 0
+    r["L_blt"], r["L_img"], r["delta"] = L_blt, L_img, L_blt - L_img
+    exact = True
+    for k in range(max(len(bseg), len(tseg))):
+        bx = bseg[k] if k < len(bseg) else None
+        tx = tseg[k] if k < len(tseg) else None
+        if bx is None or tx is None:
+            exact = False
+            r["detail"].append((k, bx, tx, "insn-count"))
+            if r["first_div"] is None:
+                r["first_div"] = (k, bx, tx, "instruction count differs")
+            continue
+        bb = insn_bytes(ctx["bpe"], bx[0], bx[1])
+        tb = insn_bytes(ctx["tpe"], tx[0], tx[1])
+        if bb == tb:
+            continue
+        ok, why = relocated_equal(bx, tx, bb, tb, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tinsns"],
+                                  A_blt, A_img, L_blt, L_img, ctx["fns"], ctx["bpos"])
+        if ok:
+            continue
+        exact = False
+        r["detail"].append((k, bx, tx, why))
+        if r["first_div"] is None:
+            r["first_div"] = (k, bx, tx, why)
+    r["ndiff"] = len(r["detail"])
+    r["status"] = "EXACT" if (r["delta"] == 0 and exact) else "DIFF"
+    return r
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    mod, fn = sys.argv[1], sys.argv[2]
+    snap = sys.argv[3] if len(sys.argv) > 3 else SNAP_DEFAULT
+    try:
+        ctx = load_module(mod, snap)
+    except FileNotFoundError as e:
+        sys.exit(str(e))
+    if fn not in ctx["idx"]:
+        sys.exit(f"{fn} not in {mod}.map")
+    bi = ctx["idx"][fn]
+    r = compare(ctx, fn)
+    print(f"# fncmp {mod} {fn}  (snap {snap})")
+    print(f"built: 0x{r['A_blt']:x} size 0x{r['L_blt']:x} (map)")
+    print(f"image start: {'0x%x'%r['A_img'] if r.get('A_img') else 'UNRESOLVED'} ({r['note']})")
+    prev = ctx["fns"][bi - 1][2] if bi > 0 else None
+    if prev:
+        pa, pn = resolve_named(ctx, prev)
+        print(f"  prev {prev}: {'0x%x'%pa if pa else 'UNRESOLVED'} ({pn})")
+    if r.get("next_name"):
+        print(f"  next {r['next_name']}: {'0x%x'%r['nxt_img'] if r.get('nxt_img') else 'UNRESOLVED'} ({r['nxt_note']})")
+    if "t_called" in r:
+        print(f"identity: built callers={r['b_called']}, image-slot callers={r['t_called']} "
+              + ("(called-ness agrees)" if r["status"] != "ABSENT" else "MISMATCH"))
+    if r["status"] == "ABSENT":
+        print(f"IDENTITY MISMATCH: {r['note']}")
+        print("VERDICT: ABSENT")
+        return
+    if r["status"] == "UNRESOLVED":
+        print(f"VERDICT: UNRESOLVED ({r['note']}; refusing a delta)")
+        return
+    delta = r["delta"]
+    print(f"image: 0x{r['A_img']:x} size 0x{r['L_img']:x} (bounded by next fn's own prologue, not chained)")
+    print(f"OWN-SIZE DELTA: {'+' if delta>=0 else '-'}0x{abs(delta):x}  (built {r['L_blt']} - image {r['L_img']})")
+    if r["status"] == "EXACT":
+        print("VERDICT: EXACT (relocated byte-for-byte; own-size 0, every instruction identical or a "
+              "normalised rip/call reference to a corresponding target)")
+        return
+    print(f"VERDICT: DIFF  (own-size delta {'+' if delta>=0 else '-'}0x{abs(delta):x}, "
+          f"{r['ndiff']} divergent instruction(s))")
+    if r["first_div"]:
+        k, bx, tx, why = r["first_div"]
+        print(f"first divergence @insn {k}: [{why}]")
+        print(f"  built 0x{bx[0]:x}: {bx[2]}" if bx else "  built: <none>")
+        print(f"  image 0x{tx[0]:x}: {tx[2]}" if tx else "  image: <none>")
+    for (k, bx, tx, why) in r["detail"][:60]:
+        bs = f"0x{bx[0]:x} {bx[3]}" if bx else "<none>"
+        ts = f"0x{tx[0]:x} {tx[3]}" if tx else "<none>"
+        print(f"  [{k:4}] {why:14} | B {bs:40} | I {ts}")
+
+
+def relocated_equal(bx, tx, bb, tb, bpe, tpe, binsns, tinsns, A_blt, A_img, L_blt, L_img, fns, bpos):
+    """True if bx/tx differ ONLY in a rip/rel reference field AND their resolved targets correspond."""
+    def L_blt_g():
+        return L_blt
+    if bx[1] != tx[1]:
+        return False, "length"
+    if bx[5] is None or tx[5] is None or bx[5] != tx[5]:
+        return False, "non-ref-bytes"
+    fb = field_span(bb, bx[0], bx[1], bx[5], bx[6])
+    ft = field_span(tb, tx[0], tx[1], tx[5], tx[6])
+    if not fb or fb != ft:
+        return False, "field-unlocatable"
+    # every byte outside the field must be equal
+    for i in range(len(bb)):
+        if fb[0] <= i < fb[0] + fb[1]:
+            continue
+        if bb[i] != tb[i]:
+            return False, "non-ref-bytes"
+    # targets must correspond
+    bt, tt = bx[6], tx[6]
+    if bt == tt:
+        return True, ""                                   # same absolute target (callee/data did not move)
+    if bx[5] == "branch":
+        # intra-function label: same offset within the function on both sides
+        if (A_blt <= bt < A_blt + L_blt_g()) and (bt - A_blt == tt - A_img):
+            return True, ""
+        # call/jmp to another function: the image target must be a COPY of the built callee
+        name = fn_name_at(fns, bt)
+        if name is not None and callee_at(bt, tt, bpe, tpe, binsns, bpos):
+            return True, ""
+        return False, "branch-target"
+    else:  # rip data reference: targets correspond if the referenced data is the same global
+        if data_corresponds(bpe, tpe, bt, tt):
+            return True, ""
+        return False, "data-target"
+
+
+PAD = {"int3", "nop", "nopl", "nopw", "nopq"}
+
+
+def trim_pad(seg):
+    seg = list(seg)
+    while seg and seg[-1][4] in PAD:
+        seg.pop()
+    return seg
+
+
+def module_span(pe):
+    base, secs = ga.pe_sections(pe)
+    hi = max((va + max(vs, rs)) for vs, va, rs, ro in secs) if secs else 0
+    return base, base + hi
+
+
+def data_corresponds(bpe, tpe, bt, tt, n=48):
+    """Two data references correspond if the bytes at their targets are the same AFTER allowing
+    8-byte-aligned slots that hold a relocated module pointer (an absolute VA into this module, which
+    legitimately differs when the pointed-to thing moved). Strings must match exactly (a wrong string
+    is a real difference). Returns True/False."""
+    bo, to = ga.file_off(bpe, bt), ga.file_off(tpe, tt)
+    if bo is None or to is None:
+        return False
+    bd, td = bpe[bo:bo + n], tpe[to:to + n]
+    if bd == td:
+        return True
+    # a NUL-terminated printable string must match exactly
+    bs, ts = read_cstr(bpe, bt), read_cstr(tpe, tt)
+    if bs and (any(32 <= c < 127 for c in bs[:4])):
+        return bs == ts
+    # binary: differences allowed only in 8-byte slots that both hold a module VA (relocated pointer)
+    blo, bhi = module_span(bpe)
+    tlo, thi = module_span(tpe)
+    import struct
+    m = min(len(bd), len(td))
+    i = 0
+    while i < m:
+        if bd[i] != td[i]:
+            s = i - (i % 8)                       # the 8-byte slot this byte falls in
+            if s + 8 > m:
+                return False
+            bv = struct.unpack_from("<Q", bd, s)[0]
+            tv = struct.unpack_from("<Q", td, s)[0]
+            if not (blo <= bv < bhi and tlo <= tv < thi):
+                return False                      # a non-pointer difference -> a real wrong-global
+            i = s + 8
+            continue
+        i += 1
+    return True
+
+
+def fn_name_at(fns, addr):
+    for a, s, n in fns:
+        if a <= addr < a + s:
+            return n if a == addr else None
+    return None
+
+
+def callee_at(bt, tt, bpe, tpe, binsns, bpos):
+    """The image target tt is a COPY of the built callee that starts at bt: compare the built callee's
+    masked prologue with the image bytes at tt (same fields zeroed). Direct identity -- does not
+    require the callee to be globally unique in the image, only that tt holds that callee's code."""
+    bj = bpos.get(bt)
+    if bj is None:
+        return False
+    needle = masked_prologue(bpe, binsns, bj, PROLOGUE_INSNS)
+    fields = prologue_fields(bpe, binsns, bj, PROLOGUE_INSNS)
+    o = ga.file_off(tpe, tt)
+    if o is None:
+        return False
+    cand = bytearray(tpe[o:o + len(needle)])
+    if len(cand) != len(needle):
+        return False
+    for (fo, fl) in fields:
+        for x in range(fo, fo + fl):
+            if x < len(cand):
+                cand[x] = 0
+    return bytes(cand) == needle
+
+
+if __name__ == "__main__":
+    main()

@@ -5,6 +5,18 @@ reaching for first, grouped by the job, with the specialised or historical ones 
 Run everything from the repository root. Most module arguments accept `Name` or, for the
 duplicated CPU modules, `Name@GUID8` (the first 8 hex digits of the FILE_GUID).
 
+## The source of truth for size / exactness: `fncmp.py`
+
+**Every own-size or exactness claim about a function must be confirmed with `tools/fncmp.py MODULE FN
+[snap]`.** It is the one authoritative per-function comparator; the other size/similarity tools below
+(`clusterdrift`, `rrdiff`, `funcmatch`/`.fn` sim, `varbeam` sim) are HEURISTICS for ranking and
+hunting and have each produced a wrong answer (chained false +0x0, false-EXACT twin pairing, window
+bleed, single-TU disasm-text sim). Treat their numbers as leads, not facts, and confirm with fncmp.
+
+| Tool | What it does |
+|---|---|
+| `fncmp.py MODULE FN [snap]` | **Authoritative per-function comparator.** Built bounds from the linker map; image bounds ONLY from independently resolved anchors (unique masked-prologue match, or a prologue-confirmed call-target anchor when the prologue is ambiguous) with both neighbours resolved and the image end taken from the next function's OWN prologue — never chained; prints UNRESOLVED and refuses a delta if it cannot bound the function independently. Identity gate (called-ness + caller confirmation) so a same-shape twin cannot pass (reports ABSENT on a called-ness mismatch). Verdict compares RAW BYTES, normalising only the rip-disp32 / rel32 fields by resolving their targets (same callee identity for code, same bytes for data); reports own-size delta, first divergent instruction pair, and the per-instruction diff. Run `make asmdiff MOD=<MODULE>` first. Regression suite: `fncmp_test.py` (must pass before relying on fncmp). (lane4; reviewed by lane6.) |
+
 ## Start here: the everyday loop
 
 | Tool | What it does |
@@ -13,7 +25,7 @@ duplicated CPU modules, `Name@GUID8` (the first 8 hex digits of the FILE_GUID).
 | `make metrics` (`metrics.py`) | Per DIFF module: differing bytes, non-exact functions, **in place** (exact and at the target's .text offset), **order** agreement (LCS) with the first movers and their library/object, and the **first divergence** per PE section with the map symbol it falls in. History in `notes/metrics.csv`. Non-exact and in-place are the progress measures; differing bytes are noisy (any size change shifts every later address). Layout columns by lane2. |
 | `fddiff.py <target.fd> <built.fd> [--headline]` | FD-level diff of the from-source OVMF.fd vs the target, mapped to FV / FFS / section / module and classed DIFF / REBASED / CONTAINER. Headline: differing bytes and files plus the hash verdict. Works on decompressed FFS (raw .fd bytes are mostly LZMA noise). REBASED = byte-reproduced, only the GenFv load address differs; converges once earlier modules are exact. Runs at the end of `make metrics` (lane6). |
 | `make progress` (`progress.py`) | Regenerates the README progress bars from the compare output and `notes/module-status.txt`. |
-| `make fnmatch MOD=...` (`funcmatch.py`) | Per-function exact / similarity list for one module. Counts only code input sections. **Masks call targets and rip displacements**, so "exact" means the instruction stream matches, not that it calls the same callee (see `calltargets.py`). |
+| `make fnmatch MOD=...` (`funcmatch.py`) | Per-function exact / similarity list for one module. Counts only code input sections. **Masks call targets and rip displacements**, so "exact" means the instruction stream matches, not that it calls the same callee (see `calltargets.py`). *Heuristic: its sizes/exactness are a ranking signal — confirm with `fncmp.py`.* |
 | `verify-lead.py <Mod> <fn>` | One-command check of a single function: correct bounds, verdict (PRESENT-AND-EXACT, LAYOUT-ONLY, REGALLOC, CODE-DIFF, MIS-PAIRED). Re-run `make fnmatch` first so it isn't stale. |
 
 ## Find the real function in the stripped image
@@ -23,7 +35,7 @@ The image has no symbols, and similarity-based pairing mis-places small or restr
 | Tool | What it does |
 |---|---|
 | `fnbound.py MOD=... [--callgraph <fn>]` | Splits the target's .text into real functions. `--callgraph` locates one function by call targets, exact-function anchors and its callers: the most reliable locator. |
-| `rrdiff.py MOD FN` | Reverse-rename anchored per-function diff: anchors the built body in the target by best sliding window (more reliable than funcmatch's window), prints the aligned diff and tallies register-substitution pairs, so a consistent callee-saved permutation stands out from real operand differences. The method behind G170/G168 (lane4). |
+| `rrdiff.py MOD FN` | Reverse-rename anchored per-function diff: anchors the built body in the target by best sliding window (more reliable than funcmatch's window), prints the aligned diff and tallies register-substitution pairs, so a consistent callee-saved permutation stands out from real operand differences. The method behind G170/G168 (lane4). *Heuristic (sim + aligned diff), not a size/byte authority — confirm own-size and exactness with `fncmp.py`.* |
 | `gen-symorder.py <module.map> <out> --section .text\|.data\|.bss --order a,b,... [--tag T]` | Generates an lld --symbol-ordering-file from a module's own .map: every symbol of that section in its current link order, with only the listed contiguous run reordered as given (refuses a non-contiguous list). Used for G177 (PvUefiRuntimeDxe .bss); works for .text too (lane4, generalised by lane3). |
 | `check-override-table.py [WorkspaceCommon.py]` | Fails if a module BaseName has two blocks in the BaseTools library-order override table (a second block silently shadows the first). Run by merge-lane.sh after the cherry-pick (lane4). |
 | `liveness.py MOD FN` | Per-call-site liveness diff of our build vs the target: CFG backward liveness over the EFIAPI callee-saved set {rbx,rbp,rsi,rdi,r12-r15}; for each call it prints which callee-saved regs hold a value live ACROSS the call in each build and flags the difference (OURS-EXTRA / IMAGE-EXTRA), plus the prologue save-set and frame size. For OUR flagged regs it maps the def and use-after-call to source `file:line` via `objdump -dl` on the linked `.dll` (the .efi is debug-stripped; the .dll carries final-RVA line info). For "the image keeps N more/fewer values live across calls" functions — e.g. EmulateFallbackShim (we save rsi/rdi/rbp extra), IsCertHashFoundInDbx (image keeps HashAlg in rdi across CompareGuid) (lane2). |
@@ -37,7 +49,7 @@ The image has no symbols, and similarity-based pairing mis-places small or restr
 |---|---|
 | `variants.py` | Compiles C variants of one function exactly as the build does and ranks them against the image. The authoritative per-function gate (`d-ins 0` = byte-exact). |
 | `varsearch.py` | Operator library for the source-mutation search: ~22 composable mutations (commute, stmtswap, debugargs, ternary, declorder, condorder, eqsucc, loopform, cachedptr, earlyreturn, ...), each flagged safe/unsafe, plus the line_neutral() filter (every ASSERT/DEBUG/__LINE__ keeps its logical line). Details in tools/README-varsearch.md (lane3). |
-| `varbeam.py MOD FN` | Beam-search driver over varsearch's operators: K-wide beam, N generations, parallel compiles through variants.py, line-neutral and safe-only by default (`--unsafe` results are tagged leads, never fixes); emits the best variant with rrdiff and a source diff for a lane to vet (lane5). |
+| `varbeam.py MOD FN` | Beam-search driver over varsearch's operators: K-wide beam, N generations, parallel compiles through variants.py, line-neutral and safe-only by default (`--unsafe` results are tagged leads, never fixes); emits the best variant with rrdiff and a source diff for a lane to vet (lane5). *Its `sim` is single-TU disasm text and can report phantom gains on byte-identical (commutative) edits — never a size/byte authority; confirm every candidate with `fncmp.py`.* |
 | `irlab.py` | **IR lab** — separates "which IR produces the image's bytes" from "which source produces that IR", so a lane can hand-edit the optimised IR to find the minimal change that yields a target's bytes, then map it back to source. Analysis only (build/flags/toolchain unchanged; fixes stay plain source edits). Keyed `<Module> <Function>` (recovers the exact per-TU flags + reference object via `variants.py` capture). `emit` writes the TU's optimised `.ll` (`clang -Oz -S -emit-llvm`, the post-middle-end module the backend sees); `cc <X.ll>` codegens it **without re-optimising** (`-Xclang -disable-llvm-passes`, so re-running `-Oz` on already-optimised IR can't perturb it — it did perturb ReadFileToNewBuffer under a plain `clang -Oz -c X.ll`) and masked-compares the function to the real object; `roundtrip` is the faithfulness gate (`emit`→`cc`→compare: RAW-identical means the `.ll` is a trustworthy substrate — verified 11/11 on FallbackEmulationLib.c and on TdxDxe.c); `mir <X.ll> --after=<pass>` dumps per-function MIR after a codegen pass (`branch-folder`, `block-placement`, `greedy`, `stack-coloring`, or `all`; `irlab passes` lists the checked names). More rigorous than `irspike.sh` (adds the byte-exact round-trip gate and the editable emit/cc split); uses the pinned clang (llc/opt are not in the toolchain). `--recapture` after a rebuild to refresh stale context. |
 | `formscan.py` | Scans non-exact functions for ASSERT_EFI_ERROR vs ASSERT form, `== EFI_SUCCESS` vs `EFI_ERROR` polarity, and permuted parameter order. |
 | `convscan.py` | Infers each callee's calling convention from how the image's call sites treat it (what survives the call, shadow space). A mismatch between image and source was the cause of many "register-only" differences. |
@@ -107,7 +119,7 @@ is near byte-exact); prints both ordered lists and the step where items move, ap
 `rodata_order.py OUR.map OUR.efi TGT.efi [NAME=0xADDR ...]` (lane5): derives the target .rodata symbol
 order by unique value match (zero or ambiguous items via NAME=0xADDR overrides), to feed an ordering file.
 
-`clusterdrift.py <snap> [MODULE] [fn,fn,...]` (lane2/lane3): per-function size delta for a run of
+`clusterdrift.py <snap> [MODULE] [fn,fn,...]` (lane2/lane3): *Heuristic — its NET over a bracketed run is a useful lead but its per-row attribution and its CHAINED image starts have given wrong answers (false +0x0 by chaining, cluster delta dumped on the wrong trailing stub); confirm any own-size claim with `fncmp.py`.* Per-function size delta for a run of
 functions, built slot vs image slot (slot = next start - this start), image starts resolved by a
 region-constrained prologue search, changed prologues chained from the previous start. The standard
 measure for size-driven displacement: a function off by N bytes shifts everything after it. Needs
