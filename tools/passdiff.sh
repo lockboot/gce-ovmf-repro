@@ -38,9 +38,12 @@ var_b = args[3] if len(args) > 3 else None
 use_changed = "--changed" in opts
 do_list = "--list" in opts
 ctxN = 8
-for o in opts:
-    if o.startswith("--context"):
+at_pass = None                       # --at SUBSTR: show the diff at the first pass whose header matches,
+for o in opts:                       # skipping earlier divergences (e.g. past an inline-asm pin, to see
+    if o.startswith("--context"):    # where register allocation actually diverges)
         ctxN = int(o.split("=", 1)[1]) if "=" in o else 8
+    if o.startswith("--at"):
+        at_pass = o.split("=", 1)[1] if "=" in o else None
 
 meta = V.load_ctx(mod, fn, V.SNAP, None, False)
 cdir = V.ctx_dir(mod, fn)
@@ -137,6 +140,22 @@ print(f"B = {os.path.relpath(var_b)}   ({len(secs_b)} dumps)")
 if not secs_a or not secs_b:
     sys.exit("[passdiff] no per-pass dumps captured for one side; try without --changed, or "
              "`--list` to inspect, or check -filter-print-funcs scoping.")
+
+# --at SUBSTR: jump to the first pass whose header contains SUBSTR and diff only that pass.
+if at_pass:
+    for k in range(min(len(secs_a), len(secs_b))):
+        if at_pass.lower() in secs_a[k][0].lower():
+            ha, ba = secs_a[k]; hb, bb = secs_b[k]
+            print(f"\nAT pass #{k} matching '{at_pass}':")
+            print(f"  A: {ha}")
+            print(f"  B: {hb}")
+            if ba == bb:
+                print("  (identical at this pass)")
+            else:
+                for d in difflib.unified_diff(ba, bb, "A", "B", n=ctxN, lineterm=""):
+                    print("  " + d)
+            sys.exit(0)
+    sys.exit(f"[passdiff] no pass header matched '{at_pass}' (use --list to see pass names)")
 
 # Align by position; a pass-name mismatch at some index is itself the divergence (pipeline differs).
 n = min(len(secs_a), len(secs_b))

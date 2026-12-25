@@ -28,6 +28,9 @@
 #   CVF_MAX_DSIZE           own-size |delta| ceiling (default: baseline's |delta|).
 #   CVF_MAX_DIV             divergent-count ceiling (default: baseline's divergent count).
 #   CVF_SNAP                pinned snapshot (default: the repo's SNAP).
+#   CVF_VS_REQUIRE          regex the CANDIDATE's disassembly MUST match (cvise needs the start
+#                           interesting, so this can only require a pattern the baseline already has).
+#   CVF_VS_FORBID           regex the CANDIDATE's disassembly must NOT match (block a regression shape).
 # The driver computes the baseline numbers once and exports CVF_MAX_* ; see --selftest below.
 #
 # Run modes:
@@ -36,7 +39,9 @@
 #   cvise-fncmp.sh --selftest      # compute the baseline numbers and echo the CVF_MAX_* to export.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-cd "$HERE/.."                      # ROOT = work/build
+export CVF_INVOKE_CWD="$PWD"        # cvise runs us in its temp dir holding the candidate; remember it
+                                    # BEFORE cd, so the python can read the candidate from there
+cd "$HERE/.."                      # ROOT = work/build (variants.py expects to run here)
 exec python3 - "$@" <<'PY'
 import sys, os, re, shutil, tempfile
 sys.path.insert(0, "tools")
@@ -161,7 +166,7 @@ def compile_and_measure(cand_path):
             mrel = re.search(r"R_X86_64_\w+\s+(\S+)", ln)
             if mrel:
                 anchors.append(mrel.group(1).split("+")[0].split("-")[0])
-        return {"ok": True, "dsize": dsize, "div": div, "anchors": anchors,
+        return {"ok": True, "dsize": dsize, "div": div, "anchors": anchors, "vs": vs,
                 "bytes": V.masked_equal(body_bytes, tgt_bytes, mask) if len(body_bytes) == len(tgt_bytes) else False}
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -188,7 +193,8 @@ if mode == "selftest":
 if mode == "verdict":
     cand = arg or FILE
 else:
-    cand = FILE                      # cvise runs us in the temp dir containing FILE
+    # cvise runs us in its temp dir (CVF_INVOKE_CWD) containing the candidate named FILE
+    cand = os.path.join(os.environ.get("CVF_INVOKE_CWD", "."), FILE)
 if not os.path.exists(cand):
     sys.exit(2 if mode == "verdict" else 1)
 
@@ -217,6 +223,16 @@ if ok:                               # only compile if the cheap gates passed
             ok = False; reasons.append(f"own-size |delta| {abs(r['dsize'])} > {MAX_DSIZE}")
         if r["div"] > MAX_DIV:
             ok = False; reasons.append(f"divergent {r['div']} > {MAX_DIV}")
+        # optional disasm-regex gates (lane5): steer toward/away from a specific codegen shape in the
+        # CANDIDATE's disassembly, beyond source tokens. NB cvise needs the START interesting, so
+        # CVF_VS_REQUIRE can only require a pattern the baseline already has; use CVF_VS_FORBID to block
+        # a regression shape.
+        _vreq = os.environ.get("CVF_VS_REQUIRE")
+        if _vreq and not re.search(_vreq, r.get("vs", "")):
+            ok = False; reasons.append(f"disasm lacks required pattern /{_vreq}/")
+        _vforbid = os.environ.get("CVF_VS_FORBID")
+        if _vforbid and re.search(_vforbid, r.get("vs", "")):
+            ok = False; reasons.append(f"disasm has forbidden pattern /{_vforbid}/")
 
 if mode == "verdict":
     print(f"{MOD}.{FN} candidate {cand}: {'INTERESTING' if ok else 'rejected'}")
