@@ -35,7 +35,7 @@ of the `.text` tail from that cluster, not independent defects.
 | QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | 0.873 | ~0 | the MMIO-window accumulators land in different saved registers (symmetric, no liveness anchor) |
 | SecurityStubDxe | PvUefiPkcs7GetSigners | 0.722 | ~0 (size-exact) | image keeps `CertStack` (3rd arg, verified by lane5 dossier + lane6 review 2026-12-25; earlier entries said `TrustedCert`) in a saved register for the whole body; ours spills it |
 | SecurityStubDxe | IsCertHashFoundInDbx | 0.788 | +0x4 | image holds `EFI_ABORTED` in a saved register across the first call; ours recomputes it (one extra insn) |
-| SecurityStubDxe | Tcg2MeasureGptTable | 0.731 | +0x7 | measurement path reconstructed; remainder is a held-constant-vs-recompute and register choice |
+| SecurityStubDxe | ~~Tcg2MeasureGptTable~~ (EXACT, G245) | 0.731 | +0x7 | measurement path reconstructed; remainder is a held-constant-vs-recompute and register choice |
 | TdxDxe | TdxDxeEntryPoint | 0.880 | +0x2 | one extra `pushq $0x40`; the rest of the body is reconstructed and byte-aligned |
 
 ## BdsDxe — FallbackEmulationLib CSV boot cluster (6 functions)
