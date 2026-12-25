@@ -23,8 +23,12 @@ What it reports (per module)
 4. UNEXPLAINED REMAINDER -- every differing byte not covered by 1-3, grouped by PE section (headers,
    .text padding/data, .rodata, .data, .reloc, debug), each with offset, size and the covering symbol.
    Layout-driven sections (.reloc, headers, debug directory) are labelled as such.
-5. VERDICT               -- one line: "IDENTICAL once: <list>" (the minimal work list), or the
-   unexplained residue if the account does not close.
+4b. RAW CLOSURE         -- the module's raw differing-byte count, and data that sits at a different
+   address under byte-exact in-place functions (fncmp resolves a reference to the right global, so the
+   function is EXACT, but the global's address still differs: BdsDxe's AutoGen PCD order).
+5. VERDICT               -- one line: "IDENTICAL" ONLY when the raw bytes are equal; else "IDENTICAL
+   once: <list>" (the minimal work list), or "NOT IDENTICAL: N raw bytes unaccounted" if the account
+   does not close (a tooling gap, never silently IDENTICAL).
 
 Trust: function verdicts come from fncmp.compare_entry (BUILT bounds from the linker map; IMAGE bounds
 from independently resolved prologues; relocated-byte comparison). UNRESOLVED functions are fncmp's own
@@ -139,7 +143,7 @@ def classify_functions(ctx):
         ioff = (A_img - tv_i) if A_img is not None else None
         shift = (boff - ioff) if ioff is not None else None
         rows.append(dict(name=name, status=r["status"], delta=r.get("delta"),
-                         ndiff=r.get("ndiff", 0), A_blt=A_blt, A_img=A_img,
+                         ndiff=r.get("ndiff", 0), A_blt=A_blt, A_img=A_img, L=L,
                          boff=boff, ioff=ioff, shift=shift,
                          first_div=r.get("first_div"), note=r.get("note", "")))
     # order agreement over functions fncmp could place as EXACT (byte-exact, resolved both sides)
@@ -202,6 +206,43 @@ def section_residuals(ctx, syms):
                         first=(ro + first) if first is not None else ro,
                         rva=frva, sym=sym, dsize=dsize, layout=layout))
     return out
+
+
+def raw_closure(ctx, rows):
+    """The account must close on RAW bytes, not on relocated ones. fncmp calls a function EXACT when its
+    references resolve to the same globals -- correct for the function, but a global that sits at a
+    different address still makes the module's bytes differ (BdsDxe: AutoGen FixedAtBuild PCDs 2-4 bytes
+    lower, every function EXACT, 59 raw bytes). Returns (raw_ndiff, data_moves, other_inplace) where
+    data_moves = {global: [built_addr, delta, nrefs]} from rip references inside IN-PLACE EXACT functions
+    whose raw bytes differ, and other_inplace = in-place EXACT functions with raw differences that are
+    not data references (e.g. calls to a shifted callee)."""
+    bpe, tpe = ctx["bpe"], ctx["tpe"]
+    n = min(len(bpe), len(tpe))
+    raw = sum(1 for i in range(n) if bpe[i] != tpe[i]) + abs(len(bpe) - len(tpe))
+    tpos = {x[0]: x for x in ctx["tinsns"]}
+    moves, other = {}, {}
+    for r in rows:
+        if r["status"] != "EXACT" or r["shift"] != 0 or r["A_img"] is None:
+            continue
+        ob, ot = ga.file_off(bpe, r["A_blt"]), ga.file_off(tpe, r["A_img"])
+        if ob is None or ot is None or bpe[ob:ob + r["L"]] == tpe[ot:ot + r["L"]]:
+            continue
+        for x in ctx["binsns"]:
+            if not (r["A_blt"] <= x[0] < r["A_blt"] + r["L"]):
+                continue
+            tx = tpos.get(r["A_img"] + (x[0] - r["A_blt"]))
+            if tx is None or fncmp.insn_bytes(bpe, x[0], x[1]) == fncmp.insn_bytes(tpe, tx[0], tx[1]):
+                continue
+            if x[5] == "rip" and tx[5] == "rip":
+                sym = fncmp._data_sym(ctx, x[6])
+                key = sym[2] if sym else f"0x{x[6]:x}"
+                m = moves.setdefault(key, [x[6], tx[6] - x[6], 0])
+                m[2] += 1
+            elif x[5] == "branch" and tx[5] == "branch":
+                other.setdefault(r["name"], set()).add(tx[6] - x[6])   # callee moved by this much
+            else:
+                other.setdefault(r["name"], set()).add(None)            # not a reference: unexplained
+    return raw, moves, other
 
 
 def report(mod, snap):
@@ -319,6 +360,43 @@ def report(mod, snap):
                   f"{foff} | {s['sym'] if ndc else '-'} | {kind} |")
         print()
 
+    # 4b. raw-byte closure: data that moved under byte-exact, in-place functions
+    raw, moves, other_inplace = raw_closure(ctx, rows)
+    # a data move by exactly the negated code shift of some displaced function is the same displacement
+    # (data placed after the shifted code moves with it) -> explained, counted, not listed
+    code_deltas = {-r["shift"] for r in exact if r["shift"] not in (None, 0)}
+    explained = {k: v for k, v in moves.items() if v[1] in code_deltas}
+    moves = {k: v for k, v in moves.items() if v[1] not in code_deltas}
+    call_shift = sorted(n for n, ds in other_inplace.items() if ds <= code_deltas)
+    other_inplace = sorted(n for n, ds in other_inplace.items() if not ds <= code_deltas)
+    print("### 4b. Raw-byte closure")
+    print(f"Raw differing bytes in the module: {raw}.")
+    if explained:
+        print(f"{len(explained)} data address(es) ({sum(m[2] for m in explained.values())} reference(s)) moved "
+              "by exactly a code shift from section 3 -- the same displacement, not a separate problem.")
+    if call_shift:
+        print(f"{len(call_shift)} in-place function(s) differ only in calls to shifted callees "
+              f"({', '.join(call_shift[:4])}) -- the same displacement.")
+    others_exist = bool(diff or absent or movers)
+    if moves:
+        print(f"Data at a different address (read by in-place byte-exact functions; every function reads the "
+              f"right global, but the global itself sits elsewhere): {len(moves)} global(s), "
+              f"{sum(m[2] for m in moves.values())} reference(s):\n")
+        print("| global | built addr | image - built | refs |")
+        print("|---|---|---|---|")
+        lst = sorted(moves.items(), key=lambda kv: kv[1][0])
+        cap = 12 if others_exist else len(lst)
+        for k, (a, d, c) in lst[:cap]:
+            print(f"| {k} | 0x{a:x} | {dstr(d)} | {c} |")
+        if len(lst) > cap:
+            print(f"| ... {len(lst) - cap} more (likely alignment-rounded consequences of the code changes "
+                  "above; re-run once they are fixed) | | | |")
+        print()
+    if other_inplace:
+        print("In-place byte-exact functions with other raw differences: " + ", ".join(other_inplace) + "\n")
+    if not moves and not other_inplace:
+        print("No data moves under in-place functions.\n")
+
     # 5. verdict
     print("### 5. Verdict")
     work = []
@@ -332,9 +410,19 @@ def report(mod, snap):
     if genuine_unver:
         unv = ", ".join(r["name"] for r in genuine_unver)
         work.append(f"[UNVERIFIED by fncmp AND funcmatch: {unv}]")
-    if not work:
-        print("**IDENTICAL** -- no blocker found (every function byte-exact and in order; "
-              "all section differences layout-driven).\n")
+    if moves:
+        ex = ", ".join(f"{k} {dstr(d)}" for k, (a, d, c) in sorted(moves.items(), key=lambda kv: kv[1][0])[:4])
+        more = f" +{len(moves) - 4} more" if len(moves) > 4 else ""
+        tag = " (may follow from the items above)" if work else ""
+        work.append(f"data layout: {len(moves)} global(s) at a different address ({ex}{more}){tag}")
+    if other_inplace:
+        work.append("raw differences in in-place exact functions: " + ", ".join(other_inplace[:4]))
+    if raw == 0:
+        print("**IDENTICAL** -- the module's raw bytes equal the image's.\n")
+    elif not work:
+        # never claim IDENTICAL while bytes differ: the account did not close -> a tooling gap to fix
+        print(f"**NOT IDENTICAL: {raw} raw byte(s) differ that no category above accounts for "
+              "(tooling gap -- the account must close).**\n")
     else:
         print("**IDENTICAL once: " + "; ".join(work) + ".**\n")
 

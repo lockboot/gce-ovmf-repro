@@ -41,14 +41,14 @@ to its `PATCHES.md` ledger entry. Supporting detail lives alongside it in `notes
 
 ## Progress
 
-As of 2026-12-23, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`). Details and
+As of 2026-12-26, against `gce-ovmf-tdx-624ac419.fd` (sha256 `d5023259...0effb`). Details and
 evidence for every row: `PATCHES.md`.
 
 <!-- progress:begin -->
 ```
-███████████████████████████████████████▓
-█ byte-identical rebuild                      116 / 119  (97%)
-▓ built from source, not yet byte-identical     3 / 119  (3%)
+████████████████████████████████████████
+█ byte-identical rebuild                      118 / 119  (99%)
+▓ built from source, not yet byte-identical     1 / 119  (1%)
 ░ known behaviour gap (no source yet)           0 / 119  (0%)
 ```
 
@@ -56,7 +56,7 @@ Per-module status and reasons: `notes/module-status.txt`; regenerate with `tools
 <!-- progress:end -->
 
 <!-- metrics:begin -->
-Not yet byte-identical: 2 modules, **94312** differing bytes (-68718), **4** of 762 functions not exact (-2), **618** of 762 in place (-184), order 100.0% (as of 2026-12-25T19:26Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
+Not yet byte-identical: 1 modules, **18121** differing bytes (-76191), **1** of 180 functions not exact (-3), **167** of 180 in place (-451), order 100.0% (as of 2026-12-25T21:30Z; per module: `notes/metrics.md`, history: `notes/metrics.csv`).
 <!-- metrics:end -->
 
 **Byte-identical**: the rebuilt module equals Google's (or does once relocated to its flash address).
@@ -69,21 +69,22 @@ every module that is not yet byte-identical, and gets the target's sha256.
 
 | Area | Status |
 |---|---|
-| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for 34 not-yet-matching modules; the only binary stand-in left is Csm16 (SeaBIOS) gives the target's SHA-256 |
-| Base | edk2-stable202302 (`f80f052277`), 47 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
+| Exact-hash baseline (`make baseline`) | **IDENTICAL**: our build plus the target's sections for the modules not yet byte-identical (now one, QemuFwCfgAcpiPlatform) gives the target's SHA-256; the only binary stand-in left is Csm16 (SeaBIOS) |
+| Base | edk2-stable202302 (`f80f052277`), 501 commits on `goog-repro`, published at github.com/lockboot/edk2 (milestone tags `gce-tdx-624ac419/*`) (backports, GCE changes, layout, crypto) |
 | Toolchain | Identified and pinned: LLVM trunk of 2026-07-17 (Chromium snapshot 24-init-211), NASM 3.01, iasl 20250807, CLANGDWARF DEBUG `-Oz`, no LTO |
 | Image layout and assembly | Done: FD/FV layout file for file; GenFv and LZMA reproduce the target from its own files |
-| Modules, PE level (`make compare`) | 85 of 115 built modules: 80 byte-identical, 5 XIP PEIMs identical once relocated to the target's address (PcdPeim, ReportStatusCodeRouterPei, StatusCodeHandlerPei, S3Resume2Pei, DxeIpl) |
-| Modules, FFS level (`tools/ffscompare.py`) | 79 of 124 identical (includes the binary stand-ins below) |
+| Modules, PE level (`make compare`) | 118 of 119: 103 byte-identical, 15 XIP PEIMs identical once relocated to the target's address (SecMain, PvUefiPei, PcdPeim, DxeIpl, ...). Left: QemuFwCfgAcpiPlatform, one function (InstallQemuFwCfgTables, +2 bytes) whose size shifts the 11 functions after it |
+| Modules, FFS level (`tools/ffscompare.py`) | 122 of 124 identical; the two left are QemuFwCfgAcpiPlatform and the compressed DXE volume that contains it |
 | ResetVector / SEC metadata | Byte-identical (U9, U10) |
 | Crypto (BoringSSL under BaseCryptLib) | Every crypto function identical in SecMain, Tcg2Pei, Tcg2Dxe, TdTcg2Dxe (B11) |
-| GSetup (GooglePkg) | From source, finishing: 109 of 131 functions exact, remaining differences are ordering (G20) |
-| PvUefiLib (host calls, linked into 11 modules) | Reconstructed from source, functionally (G21); PvUefiPei and PvUefiRuntimeDxe in progress (G22, G23) |
-| PvUefiRuntimeDxe (GooglePkg) | From source, functionally (G23; 126/150 functions match) |
-| PvUefiPei (GooglePkg) | From source, functionally (G22; its own functions and depex byte-exact, 96/106 overall) |
-| TrEEAcpi (Google TPM2 ACPI driver) | From source, functionally (G6); its compiled ACPI table is still overlaid from the target |
+| GSetup (GooglePkg) | Byte-identical from source (G20) |
+| PvUefiLib (host calls, linked into 11 modules) | Reconstructed from source (G21); every module that links it is byte-identical |
+| PvUefiRuntimeDxe (GooglePkg) | Byte-identical from source (G23) |
+| PvUefiPei (GooglePkg) | Byte-identical from source, once relocated to its XIP address (G22) |
+| TrEEAcpi (Google TPM2 ACPI driver) | Byte-identical from source, including its compiled ACPI table (G6) |
 | Csm16 (SeaBIOS 1.8.2-google) | Binary stand-in; source requested from Google (below) |
 | Dynamic PCD set | Done: both PCD databases byte-identical (B7); GCE-only PCDs named by us |
+| Scaffolding to untangle before release (ours) | Matches the image's bytes but is not how Google's source would read: inline-asm bodies for 5 functions with the faithful C kept beside them (G265, G267), the static-helper placement of PvUefiIsConfidential (G263), AutoGen line-count placeholder declarations (PvUefiLib.inf, BdsDxe.inf G266), PvUefiRuntimeDxe's .bss symbol-ordering file (G241) and 15 per-module library-order rules in BaseTools |
 | SVSM support (U11) | Observed: upstream SVSM library and SVSM vTPM backported by Google; not yet applied |
 | Library set | Observed (B13), not yet applied |
 

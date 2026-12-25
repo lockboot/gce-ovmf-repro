@@ -59,13 +59,16 @@ FIXTURES = [
     # the five priority cases (claims-audit) + GetBootInfo
     ("BdsDxe", "GetBootInfo", "+0x0", "EXACT",
      lambda o: "not chained" in o),                       # cold-block-adjacent, behaviour-exact
-    ("BdsDxe", "ReadFileToNewBuffer", "-0x4", "DIFF", None),       # clusterdrift mis-brackets
-    ("BdsDxe", "FindBootCsvWithinDirectory", "-0xe", "DIFF",
-     lambda o: "call-target anchor" in o),                # ambiguous prologue -> caller anchor
+    # ReadFileToNewBuffer (-0x4, clusterdrift mis-bracketed it) and FindBootCsvWithinDirectory (-0xe,
+    # resolvable only via the call-target anchor) are byte-exact since G267 via the inline-asm sibling,
+    # where the bodies are named *Asm (the original names are inline wrappers). Built from the faithful
+    # C they are -0x4 / -0xe again.
+    ("BdsDxe", "ReadFileToNewBufferAsm", "+0x0", "EXACT", None),
+    ("BdsDxe", "FindBootCsvWithinDirectoryAsm", "+0x0", "EXACT", None),
     # CompareCsv is byte-exact since G255 (was +0x10 DIFF at 60467f5335); EmulateFallbackShim byte-exact
     # since G257 (was +0x0 DIFF). Updated to the current merged tip (21fa17098e) known-correct answers.
     ("BdsDxe", "CompareCsvTargetToBootLoader", "+0x0", "EXACT", None),
-    ("BdsDxe", "ParseCsvAndAddBootOption", "+0x0", "DIFF", None),  # +0x0, not the dossier's -0x13
+    ("BdsDxe", "ParseCsvAndAddBootOptionAsm", "+0x0", "EXACT", None),  # G267 asm sibling (faithful C: +0x0 DIFF)
     ("BdsDxe", "EmulateFallbackShim", "+0x0", "EXACT", None),      # byte-exact (G257), not chained
     ("QemuFwCfgAcpiPlatform", "InstallQemuFwCfgTables", "+0x2", "DIFF",
      lambda o: "bounded by next fn's own prologue, not chained" in o
@@ -91,9 +94,11 @@ FIXTURES = [
     # shifted by differing leading .rodata padding (built `00 cc`, image `00 cc cc cc`). The body is +0x0
     # byte-exact; fncmp follows the table from the biased lea target, confirms the entries are the same
     # table relocated (consistent delta == base shift), and reads EXACT with a NOTE. Was DIFF pre-v3.
-    ("BdsDxe", "HiiGetStringEx", "+0x0", "EXACT",
-     lambda o: "lea target shifted" in o and "offset table is the same table relocated" in o),
-    ("BdsDxe", "BmGetControllerName", "+0x0", "EXACT", lambda o: "lea target shifted" in o),
+    # (The two BdsDxe cases, HiiGetStringEx and BmGetControllerName, no longer hit the padding shift since
+    # BdsDxe is IDENTICAL (G266/G267); they stay as plain EXACT checks. InstallCloudHvTablesTdx below
+    # still exercises the re-align.)
+    ("BdsDxe", "HiiGetStringEx", "+0x0", "EXACT", None),
+    ("BdsDxe", "BmGetControllerName", "+0x0", "EXACT", None),
     ("QemuFwCfgAcpiPlatform", "InstallCloudHvTablesTdx", "+0x0", "EXACT", lambda o: "lea target shifted" in o),
     # v3 bounding-artifact fixes:
     # JumpToKernel -- was a byte-identical LoadLinuxLib asm stub whose next fn (FallbackEmulationEnabled)

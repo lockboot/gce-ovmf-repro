@@ -14,9 +14,9 @@ per-function comparator): own-size delta (built − image) and positional-diverg
 
 | # | module | function | own-size | div | owner | one-line |
 |---|--------|----------|----------|-----|-------|----------|
-| 1 | BdsDxe | ReadFileToNewBuffer | −0x4 | 57 | lane3 | param reseat + Done-check order + a return mov chain |
-| 2 | BdsDxe | FindBootCsvWithinDirectory | −0xe | 144 | lane5 | SCEV up-vs-down counter + rsi→rdi bridge; GROW needed |
-| 3 | BdsDxe | ParseCsvAndAddBootOption | +0x0 | 3 | lane2/lane3 | size-exact; 3 scheduling insns (Status slot, loop increment order, tail jmp); lane3 holds a varbeam-confirmed increment-order swap that retires one (3→2) |
+| 1 | BdsDxe | ReadFileToNewBuffer | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G267 (ours)**; the faithful C is still −0x4, 57 div (param reseat + Done-check order + a return mov chain), open |
+| 2 | BdsDxe | FindBootCsvWithinDirectory | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G267 (ours)**; the faithful C is still −0xe, 143 div (counter direction, rsi→rdi bridge, one extra DebugPrint tail-merge; DEBUG gate counts equal, so no statement missing), open |
+| 3 | BdsDxe | ParseCsvAndAddBootOption | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G267 (ours)**; the faithful C is still +0x0, 3 div (loop increment order), open |
 | 4 | QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | EXACT | 0 | lane3 | **byte-exact at G259** (declaration order + bus update order, found by varbeam) |
 | 5 | QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | +0x2 | 1804 | lane6/lane5 | r13-vs-r12 cursor SIB knife-edge vs +53 shuffle insns |
 | 6 | SecurityStubDxe | PvUefiPkcs7GetSigners | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G265 (ours)**; the faithful C is still +0xf, 139 div (greedy packs 8/8 callee-saved; ours evicts 2), open |
