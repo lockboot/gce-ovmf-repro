@@ -75,6 +75,10 @@ if ! $E cherry-pick "$@" >/dev/null; then
   echo "CHERRY-PICK CONFLICT. Resolve or: git -C edk2 cherry-pick --abort  (tip was $prev)"; exit 1
 fi
 new=$($E log --format='%h' --abbrev=10 "$prev..HEAD" | tac | tr '\n' ' ')
+# A second override-table block for the same module silently shadows the first (B72 near-miss).
+if ! python3 -I tools/check-override-table.py edk2/BaseTools/Source/Python/Workspace/WorkspaceCommon.py; then
+  $E reset -q --hard "$prev"; echo "OVERRIDE TABLE CHECK FAILED; goog-repro reset to $prev"; exit 1
+fi
 
 echo "== make baseline"
 b=$(make -s baseline 2>&1 | tail -1)
