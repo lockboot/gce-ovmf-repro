@@ -310,9 +310,24 @@ def main():
                 out.append((lab, ob, oi))
         return out
 
-    hi = pairs(True)
+    hi_all = pairs(True)
     allp = pairs(False)
-    amb = [(l, o, i) for (l, o, i) in allp if (l, o, i) not in hi]
+    amb = [(l, o, i) for (l, o, i) in allp if (l, o, i) not in hi_all]
+
+    # Merge-block-artifact downgrade (lane4): a value-INSENSITIVE over-approximation at a status-dispatch
+    # merge makes one side statically reach ~the WHOLE remainder of the function through a shared
+    # conditional it never actually takes (e.g. an always-error path that our codegen routes through the
+    # same `jns`/`js` test it uses for success, while the image constant-folded it to an unconditional
+    # jmp). The cheap fingerprint is a one-sided reachable set that covers most of the function; a real
+    # early-exit (the TdxDxe case) is a SMALL, specific delta. Downgrade the big-set ones to "read source"
+    # rather than high-confidence. (A precise fix needs lightweight sign/constant tracking of the tested
+    # value along the incoming edge; this is the size heuristic only.)
+    # a targeted early-exit removes a SMALL specific cluster (TdxDxe: ~8); a merge-block artifact exposes
+    # a big chunk of the remainder (InstallQemu bus-errors: ~26). Threshold = an absolute floor OR'd with
+    # a fraction of the common anchors (so it scales with function size but a small delta always survives).
+    big = max(15, int(0.2 * len(common)))
+    hi = [(l, o, i) for (l, o, i) in hi_all if max(len(o), len(i)) < big]
+    artifact = [(l, o, i) for (l, o, i) in hi_all if max(len(o), len(i)) >= big]
 
     if hi:
         print(f"\nREACHABILITY DIFFERENCES — high confidence ({len(hi)} anchors, both endpoints unique in each build):")
@@ -324,6 +339,12 @@ def main():
                 print(f"      image-only reaches -> {d}")
     else:
         print("\nREACHABILITY: no high-confidence difference (unique anchors agree on reachable-after sets).")
+    if artifact:
+        print(f"\nLIKELY MERGE-BLOCK ARTIFACTS ({len(artifact)} anchors): one side statically reaches ~the whole "
+              f"function (>= {big}/{len(common)} anchors) through a shared conditional — value-insensitive "
+              f"over-approximation at a status-dispatch merge, NOT a targeted early-exit. Read the source:")
+        for lab, ob, oi in artifact:
+            print(f"  after {lab}:  built-only {len(ob)}, image-only {len(oi)} anchors (whole-remainder shape)")
     if amb:
         print(f"\nlower-confidence ({len(amb)} anchors involve a repeated label; reachability is a union — read before trusting):")
         for lab, ob, oi in amb:
