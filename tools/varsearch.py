@@ -1012,6 +1012,57 @@ def mut_regpin_param(fn):
 # static. unstatic. cond. assert. eqsucc. deadinit. commute. stmtswap. moveassign. uncache.
 # assertcollapse. assertexpand. while. rw.<swap|unelse|elseify|invert> | split. combine. cacheptr.
 # splitvar. ternary. dbgargs. loop.<cpupause|memoryfence>.
+_FORHEAD = re.compile(r"\bfor\s*\(([^;{}]*);([^;{}]*);([^;{}()]*)\)")
+
+
+def mut_ivorder(fn):
+    """Reorder the comma-separated clauses of a for-loop's INIT and/or UPDATE (the induction updates),
+    to flip the phi/IV REGISTRATION order the backend sees -- the ParseCsv latch-order lever (passdiff
+    showed that residual is fixed from the first IR dump by the loop form). Behaviour-preserving when the
+    clauses are independent, which the usual `i++, p++` / `i = 0, p = base` inductions are. Line-neutral
+    (same line, reordered within it)."""
+    for m in _FORHEAD.finditer(fn):
+        init, cond, upd = m.group(1), m.group(2), m.group(3)
+        for gi, clause in ((1, init), (3, upd)):
+            parts = [p for p in clause.split(",")]
+            stripped = [p.strip() for p in parts]
+            if len([p for p in stripped if p]) < 2:
+                continue
+            for i in range(len(parts) - 1):
+                if not stripped[i] or not stripped[i + 1]:
+                    continue
+                perm = parts[:]
+                perm[i], perm[i + 1] = perm[i + 1], perm[i]
+                newclause = ",".join(perm)
+                groups = [init, cond, upd]
+                groups[gi - 1] = newclause
+                newfor = f"for ({groups[0]};{groups[1]};{groups[2]})"
+                text = fn[:m.start()] + newfor + fn[m.end():]
+                if text != fn:
+                    yield (f"iv.{'init' if gi == 1 else 'upd'}.{m.start()}.{i}", text)
+
+
+_IFELSE = re.compile(r"(?P<i>[ \t]*)if \((?P<c>.*?)\) \{(?P<a>.*?)\n(?P=i)\} else \{(?P<b>.*?)\n(?P=i)\}", re.S)
+
+
+def mut_ifpolarity(fn):
+    """Swap an if/else: `if (C) {A} else {B}` -> `if (!(C)) {B} else {A}`. Behaviour-preserving; flips
+    the branch/condition polarity (and so the likely/fall-through arm the backend lays out first).
+    Line-neutral only when the two arms have equal line counts (the beam's line_neutral gate drops the
+    rest); useful for the density/branch-layout ties."""
+    for m in _IFELSE.finditer(fn):
+        c, a, b = m.group("c"), m.group("a"), m.group("b")
+        if a.count("\n") != b.count("\n"):
+            continue                      # keep line-neutral: only equal-height arms
+        ind = m.group("i")
+        newif = f"{ind}if (!({c})) {{{b}\n{ind}}} else {{{a}\n{ind}}}"
+        text = fn[:m.start()] + newif + fn[m.end():]
+        if text != fn:
+            yield (f"ifpol.{m.start()}", text)
+
+
+mut_ivorder.safe = True
+mut_ifpolarity.safe = True
 mut_earlyreturn.safe = True       # if/else <-> early-return/goto/invert: behaviour-preserving
 LINE_NEUTRAL_OPS = [
     _op_from_sub(mut_types, safe=False), _op_from_sub(mut_declorder), _op_from_sub(mut_static, safe=False),
@@ -1026,6 +1077,8 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_emptyasm_reg),   # (ours) asm register-pin; lane5-validated G187
     _op_from_whole(mut_regpin),         # (ours) explicit-register pin of a local; beam composes multi-pins
     _op_from_whole(mut_regpin_param),   # (ours) explicit-register pin of a PARAM (register-copy + rename)
+    mut_ivorder,              # (ours) for-loop induction/latch-update order -> phi registration order
+    mut_ifpolarity,           # (ours) if/else polarity swap -> branch-layout / fall-through order
     mut_earlyreturn,          # already yields (label, text)
     # mut_funclinkage is intentionally NOT in the beam: toggling the MEASURED function's own linkage
     # only changes its symbol/emission-ORDER (a full-build .text effect varbeam cannot see), not its

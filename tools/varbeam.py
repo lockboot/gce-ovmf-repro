@@ -33,6 +33,52 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import variants as V        # noqa: E402
 import varsearch as VS      # noqa: E402
 
+import importlib.util as _ilu  # noqa: E402
+import subprocess as _sp       # noqa: E402
+
+
+def fncmp_bounds(mod, fn, snap):
+    """Authoritative image window [start,end) for FN via fncmp (prologue-resolved). The capture's
+    target_range is only an ESTIMATE (off by ~0x10 on some functions), which makes the own-size delta
+    and the target disasm window wrong; fncmp gives the true bounds. Needs `make asmdiff MOD=<mod>`."""
+    try:
+        sp = _ilu.spec_from_file_location("fncmp", os.path.join(os.path.dirname(os.path.abspath(__file__)), "fncmp.py"))
+        F = _ilu.module_from_spec(sp); sp.loader.exec_module(F)
+        _sp.run(["make", "-s", "asmdiff", f"MOD={mod}"], cwd=V.ROOT,
+                stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+        r = F.compare(F.load_module(mod, snap), fn)
+        if r.get("A_img") and r.get("L_img"):
+            return (r["A_img"], r["A_img"] + r["L_img"])
+    except Exception as e:
+        print(f"# fncmp bounds unavailable ({e}); falling back to the capture estimate", file=sys.stderr)
+    return None
+
+
+_CALLSYM = re.compile(r"\bcallq?\s+0x[0-9a-f]+\s+<([^>+]+)")
+
+
+def anchor_seq(v_s_path):
+    """Ordered callee names from the function's disasm (the <Symbol> on each call) -- the single-TU,
+    behaviour-preservation signal from the cvise-fncmp oracle: a mutation that adds, drops or reorders
+    a call changes this, so it is not behaviour-preserving and must be rejected as a fix."""
+    out = []
+    for ln in open(v_s_path):
+        m = _CALLSYM.search(ln)
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+def positional_divergent(target_s_path, v_s_path):
+    """fncmp-style divergent count: POSITIONAL instruction compare (insn k vs insn k) on norm_listing
+    (which keeps registers but masks branch/rip targets), NOT difflib's subsequence match. difflib
+    reports phantom gains because a small change reshuffles its longest-common-subsequence; the
+    positional count sees every register/opcode divergence in place. Returns (#divergent, insn_count)."""
+    t = V.norm_listing(open(target_s_path).read())
+    v = V.norm_listing(open(v_s_path).read())
+    d = sum(1 for a, b in zip(t, v) if a != b) + abs(len(t) - len(v))
+    return d, len(v)
+
 
 # ---------------------------------------------------------------- operator collection
 # Operators that are NOT behaviour-preserving and must never be composed as a fix.
@@ -113,10 +159,12 @@ def score_dir(mod, func, d, runname, snap, tr):
     args = types.SimpleNamespace(module=mod, function=func, variants=d, run=runname,
                                  snap=snap, target_range=tr, recapture=False, show=0)
     V.run(args)
-    report = os.path.join(V.ROOT, "out", "variants", runname, "report.txt")
+    rdir = os.path.join(V.ROOT, "out", "variants", runname)
+    report = os.path.join(rdir, "report.txt")
     rows = {}
     if not os.path.exists(report):
         return rows
+    tgt_s = os.path.join(rdir, "target.s")
     for line in open(report):
         p = line.split()
         if len(p) >= 10 and p[1] in ("YES", "no") and p[2] in ("YES", "no"):
@@ -128,18 +176,28 @@ def score_dir(mod, func, d, runname, snap, tr):
             rows[p[0]] = {"tag": p[0], "bytes": p[1] == "YES", "insn": p[2] == "YES",
                           "imm": p[3] == "YES", "sim": float(p[4]), "dins": int(p[7]),
                           "size": None, "dsize": None}
+    # fncmp-style POSITIONAL divergent (register-visible, not difflib) from the per-variant disasm --
+    # this is the scorer's ranking signal, replacing the difflib d-ins/sim that reported phantom gains.
+    for tag, r in rows.items():
+        vs = os.path.join(rdir, tag, "v.s")
+        if os.path.exists(tgt_s) and os.path.exists(vs):
+            r["dpos"], _ = positional_divergent(tgt_s, vs)
+            r["anchors"] = anchor_seq(vs)
+        else:
+            r["dpos"] = 1 << 30
+            r["anchors"] = None
     return rows
 
 
 def rank_key(r):
-    """Rank (lane1): bytes-exact first, then SIZE-EXACT as a BOOLEAN (dsize==0 stops the cascade), then
-    SIMILARITY, then d-ins and the masked insn/imm tie-breaks, with |dsize| magnitude only as a final
-    tie-break. Ranking |dsize| magnitude before sim used to pick a worse-sim variant for a few bytes of
-    size (e.g. Dir.rbp |dsize|5/sim0.706 over Remaining.rbx |dsize|7/sim0.824); sim now decides among
-    non-size-exact variants. dsize unknown sorts last."""
+    """Rank (lane1, fncmp-style): bytes-exact first; then OWN-SIZE DELTA (|dsize|, authoritative against
+    fncmp bounds) since a size change cascades the whole module; then the POSITIONAL divergent-instruction
+    count on relocated bytes (dpos -- register-visible, not difflib). The difflib sim/d-ins are no longer
+    ranked (lane6 showed sim reports phantom gains); masked insn/imm stay as final tie-breaks. dsize
+    unknown sorts last."""
     dsize = abs(r["dsize"]) if r.get("dsize") is not None else 1 << 30
-    size_exact = r.get("dsize") == 0
-    return (not r["bytes"], not size_exact, -r["sim"], r["dins"], not r["insn"], not r["imm"], dsize)
+    dpos = r.get("dpos", 1 << 30)
+    return (not r["bytes"], dsize, dpos, not r["insn"], not r["imm"])
 
 
 def is_size_exact(r):
@@ -162,7 +220,7 @@ def safe_tag(label):
 
 # ---------------------------------------------------------------- beam search
 def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow_shift,
-                max_cand, allow_unsafe):
+                max_cand, allow_unsafe, tokens=()):
     orig_fn = base[s:e]
 
     def materialize(fn_text):
@@ -215,12 +273,27 @@ def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow
         runname = f"vb.{mod}.{func}.g{gen}"
         print(f"# gen {gen}: compiling {len(cand)} candidates ...")
         rows = score_dir(mod, func, d, runname, snap, tr)
-        # fold scored candidates into member records
+        # Behaviour oracle (cvise-fncmp style): the _orig call-anchor sequence is the reference; a
+        # candidate that adds/drops/reorders a call is NOT behaviour-preserving -> reject as a fix.
+        # (outside-the-function text is unchanged by construction; tokens checked below.)
+        base_anchors = (rows.get("_orig") or {}).get("anchors")
         gen_members = []
+        rejected_behaviour = 0
         for st, row in rows.items():
-            if st in meta:
-                vtext, trail, uns = meta[st]
-                gen_members.append({"text": vtext, "label": trail, "row": row, "unsafe": uns})
+            if st not in meta:
+                continue
+            vtext, trail, uns = meta[st]
+            if tokens and any(t not in vtext for t in tokens):
+                rejected_behaviour += 1
+                continue
+            if base_anchors is not None and row.get("anchors") is not None \
+                    and row["anchors"] != base_anchors:
+                rejected_behaviour += 1
+                continue
+            gen_members.append({"text": vtext, "label": trail, "row": row, "unsafe": uns})
+        if rejected_behaviour:
+            print(f"# gen {gen}: rejected {rejected_behaviour} candidate(s) that changed the call-anchor "
+                  f"sequence or dropped a behaviour token (not behaviour-preserving)")
         # bytes-exact hit? prefer a SAFE (behaviour-preserving) one; an unsafe hit is a lead only.
         safe_hits = [gm for gm in gen_members if gm["row"]["bytes"] and not gm["unsafe"]]
         unsafe_hits = [gm for gm in gen_members if gm["row"]["bytes"] and gm["unsafe"]]
@@ -247,8 +320,8 @@ def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow
         pool.sort(key=lambda gm: rank_key(gm["row"]))
         beam = pool[:beam_k]
         gbest = beam[0]
-        print(f"# gen {gen} best: {gbest['label']}  d-ins {gbest['row']['dins']}  "
-              f"dsize {gbest['row'].get('dsize')}  sim {gbest['row']['sim']:.3f}")
+        print(f"# gen {gen} best: {gbest['label']}  dsize {gbest['row'].get('dsize')}  "
+              f"divergent(positional) {gbest['row'].get('dpos')}  [difflib d-ins {gbest['row']['dins']}]")
         if best is not None and rank_key(gbest["row"]) >= rank_key(best["row"]):
             print(f"# gen {gen}: no improvement over previous best; stopping.")
             best = gbest
@@ -271,14 +344,20 @@ def main():
     ap.add_argument("--unsafe", action="store_true",
                     help="also compose non-behaviour-preserving operators (results are LEADS, never fixes)")
     ap.add_argument("--max-cand", type=int, default=240, help="candidate cap per generation")
+    ap.add_argument("--tokens", default="", help="comma-list of substrings that MUST remain in the "
+                    "function body (behaviour tokens); candidates missing any are rejected")
     ap.add_argument("--no-recapture", action="store_true",
                     help="reuse the cached capture instead of refreshing it against the current build")
     args = ap.parse_args()
 
     rules = set(r for r in args.rules.split(",") if r)
-    tr = V.rng(args.target_range) if args.target_range else None
     # Recapture by default so the single-TU baseline matches the CURRENT build/image; a stale ctx
     # makes the _orig GATE differ and every d-ins unreliable.
+    tr = V.rng(args.target_range) if args.target_range else None
+    if tr is None:
+        tr = fncmp_bounds(args.module, args.function, args.snap)   # authoritative image window
+        if tr:
+            print(f"# image window from fncmp: {tr[0]:#x}-{tr[1]:#x}", file=sys.stderr)
     V.load_ctx(args.module, args.function, args.snap, tr, not args.no_recapture)
     cdir = V.ctx_dir(args.module, args.function)
     base = open(os.path.join(cdir, "source.c"), newline="").read().replace("\r\n", "\n")
@@ -291,9 +370,10 @@ def main():
           f"({'varsearch.OPERATORS' if hasattr(VS, 'OPERATORS') and VS.OPERATORS else 'legacy registries'}), "
           f"beam {args.beam}, gens {args.gens}, unsafe={'on' if args.unsafe else 'off'}")
 
+    toks = tuple(t for t in args.tokens.split(",") if t)
     best, orig_fn = beam_search(args.module, args.function, base, s, e, sfunc, ops, tr,
                                 args.snap, args.beam, args.gens, args.allow_line_shift,
-                                args.max_cand, args.unsafe)
+                                args.max_cand, args.unsafe, toks)
     if not best:
         print("# no scored variant")
         return 1
