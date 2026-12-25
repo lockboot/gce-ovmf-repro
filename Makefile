@@ -28,10 +28,10 @@ TARGET_FD  ?= images/gce-ovmf-tdx-624ac419.fd
 BUILD_HASH ?= eeea154c3ea9f6621a3a6be172c940339747
 WS         := /build/work/$(BUILD_HASH)/google3/blaze-out/k8-fastbuild/genfiles/third_party/edk2/ovmf_x64_csm_debug_workspace_dir/ovmf_x64_csm_debug_edk2_files_dir
 DSC        ?= OvmfPkg/OvmfPkgX64.dsc
-# GCE feature set (PATCHES.md B8); GCE_BLOBS=TRUE includes the extracted binary stand-ins (F4).
+# GCE feature set (notes/PATCHES.md B8); GCE_BLOBS=TRUE includes the extracted binary stand-ins (F4).
 DEFINES    ?= -D FD_SIZE_2MB -D CSM_ENABLE -D TPM2_ENABLE -D TPM1_ENABLE=FALSE -D CC_MEASUREMENT_ENABLE=TRUE -D NETWORK_ISCSI_ENABLE=FALSE -D GCE_BLOBS=TRUE
 MODULE     ?=
-# Pinned toolchain (PATCHES.md B5): LLVM trunk, Chromium prebuilt of 2026-07-17 (24-init-211..455 equivalent).
+# Pinned toolchain (notes/PATCHES.md B5): LLVM trunk, Chromium prebuilt of 2026-07-17 (24-init-211..455 equivalent).
 SNAP       ?= clang-llvmorg-24-init-211-g4584a648-1
 CHROMIUM_CLANG := https://commondatastorage.googleapis.com/chromium-browser-clang/Linux_x64
 # sha256 of the pinned snapshot's tarball; other snapshots (compiler sweeps) are fetched unchecked.
@@ -60,7 +60,7 @@ RUN = docker run --rm -u $(shell id -u):$(shell id -g) \
 	-e WORKSPACE=$(WS) -e CLANG_BIN=$(CLANG_BIN) -e HOME=/tmp $(NASM_ENV) \
 	-e SOURCE_DATE_EPOCH=1736499600 $(IMAGE)
 
-.PHONY: image image-ci basetools blobs patches genfv build genmake baseline progress metrics compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
+.PHONY: image image-ci basetools blobs patches genfv build genmake baseline verify progress metrics compare asmdiff fnmatch fetch-clang fetch-target libobj shell clean
 
 image:
 	docker build -t $(IMAGE) .
@@ -83,11 +83,11 @@ basetools: $(if $(SNAP),fetch-clang)
 # CLEAN=0 keeps Build/ and $(OUT) between runs (per-module builds that share libraries).
 CLEAN      ?= 1
 
-# Binary stand-ins for GCE modules without source, taken from the published image (PATCHES.md F4).
+# Binary stand-ins for GCE modules without source, taken from the published image (notes/PATCHES.md F4).
 blobs: $(TARGET_FD)
 	python3 -I tools/extract-blobs.py $(TARGET_FD) edk2 >/dev/null
 
-# GCE dependency patches (PATCHES.md B-rows): the submodule stays pinned at its upstream commit and
+# GCE dependency patches (notes/PATCHES.md B-rows): the submodule stays pinned at its upstream commit and
 # each patch rides on top, applied to the submodule's working tree before the build compiles it.
 # Idempotent: a patch that already applies in reverse is skipped. .gitmodules marks the submodule
 # ignore=dirty, so the applied patch does not dirty `git -C edk2 status` (resync/merge stay clean).
@@ -169,6 +169,15 @@ libobj:
 	$(RUN) bash -c '. ./edksetup.sh BaseTools >/dev/null && \
 		cd Build/OvmfX64/DEBUG_CLANGDWARF/X64/$(LIB) && make -s -f GNUmakefile tbuild >/dev/null && \
 		llvm-objdump -d --no-show-raw-insn --disassemble-symbols=$(FUNC) OUTPUT/$(OBJ).obj' | sed -n '/<$(FUNC)>:/,$$p'
+
+# Release gate: the from-source OVMF.fd must be an image Google signed. Fetches the endorsement
+# <sha384>.fd.signed for OUR digest from Google's public bucket (no data sent), verifies the RSA-PSS
+# signature and the chain to the pinned GCE-cc-tcb-root, and checks the signed digest equals ours.
+# Fails (exit 2/3) if our bytes differ from any image Google endorsed. Writes $(OUT)/measurements.json.
+# Note: Csm16 (SeaBIOS) is still copied from Google's image by `blobs`; the claim is source + that blob.
+verify:
+	$(RUN) python3 -I /repro/tools/release-verify.py /repro/$(OUT)/OVMF.fd --fetch --verify-signature \
+		--root-cert /repro/tools/trust/GCE-cc-tcb-root_1.crt --require-reproduced --json /repro/$(OUT)/measurements.json
 
 # Exact-image baseline (see header). The blob list is the remaining from-source work.
 baseline: build

@@ -1,21 +1,32 @@
 name: build
 
-# Builds GCE's OVMF from source (edk2 submodule, pinned toolchain), then checks the exact-hash
-# baseline against Google's published image. Google's image is downloaded from its public bucket
-# at build time and checked against SHA256SUMS; it is never committed or published as an artifact.
+# Builds GCE's OVMF from source (edk2 submodule, pinned toolchain) and FAILS unless the result is an
+# image Google signed: `make verify` fetches Google's endorsement for the SHA-384 of our OVMF.fd from
+# its public bucket, verifies the signature and the chain to the pinned GCE-cc-tcb-root, and checks the
+# signed digest equals ours. A green run therefore means: this commit, in this environment, reproduces
+# the Google-endorsed image recorded in measurements.json.
+#
+# Google's image is downloaded at build time (checked against SHA256SUMS) only to copy the Csm16
+# (SeaBIOS) blob, whose source is unpublished, and for the per-module comparison. Neither Google's image
+# nor our from-source OVMF.fd (now byte-for-byte the same image) is published as an artifact; anyone can
+# rebuild it, and the digest plus Google's endorsement identify it.
 
-# Not on every push to main: the integrator pushes main on every merge and verifies the exact-hash
-# baseline locally first. CI runs on milestone tags, pull requests touching build inputs, and by hand.
+# Every push to main is verified (work happens on branches, merged to main), plus tags, pull requests
+# touching build inputs, and by hand.
 on:
   push:
+    branches: [main]
     tags: ['*']
   pull_request:
     paths-ignore: ['**.md', 'notes/**']
   workflow_dispatch:
 
+# One run per ref at a time. On main every commit gets its own complete run (a newer push queues
+# rather than cancels), so each main commit has a verification record; branch and PR runs are
+# superseded by newer pushes.
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -45,22 +56,43 @@ jobs:
           path: toolchains
           key: clang-${{ hashFiles('Makefile') }}
 
-      - name: Build from source, then exact-hash baseline
-        run: make baseline
+      - name: Build from source
+        run: make build
+
+      - name: Release gate (Google's signature must cover our image)
+        run: make verify
+
+      - name: Record the verified measurement
+        if: always()
+        run: |
+          f=$(ls out/*/measurements.json 2>/dev/null | head -1)
+          if [ -n "$f" ]; then
+          python3 - "$f" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, sys
+          m = json.load(open(sys.argv[1]))
+          e = m.get("endorsement") or {}
+          s = e.get("signature") or {}
+          print("## Reproduced:", "yes" if m.get("reproduced") and s.get("verified") else "NO")
+          print(f"- sha256 `{m['sha256']}`")
+          print(f"- sha384 `{m['sha384']}` (Google's bucket object name)")
+          if e:
+              print(f"- Google endorsement: built {e.get('built')}, CL {e.get('cl')}, measurements {e.get('measurements')}")
+              print(f"- signature verified: {s.get('verified')}, root pinned: {s.get('root_trusted')}")
+          print("- caveat: Csm16 (SeaBIOS) is copied from Google's image; everything else is built from this source")
+          EOF
+          fi
 
       - name: Per-module comparison
         if: always()
         run: make compare | tee "out/compare.txt"
 
-      - name: Upload from-source image and reports
+      - name: Upload measurements and reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ovmf-from-source
-          # OVMF.fd is our from-source build. OVMF-baseline.fd is deliberately not uploaded: it is
-          # byte-for-byte Google's image.
+          name: reproduction-record
+          # No firmware images: OVMF.fd is byte-for-byte Google's image.
           path: |
-            out/*/OVMF.fd
-            out/*/baseline-blobs.txt
+            out/*/measurements.json
             out/compare.txt
           if-no-files-found: warn

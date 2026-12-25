@@ -73,11 +73,40 @@ def decode_endorsement(blob):
     }
 
 
+def _cert_hash(cert):
+    """The hash of a cert's RSASSA-PSS signature. Newer `cryptography` reads it from the PSS parameters;
+    older releases (3.x, e.g. Ubuntu 22.04's python3-cryptography) raise UnsupportedAlgorithm for PSS, so
+    fall back to SHA-256, which Google's GCE-cc-tcb-root chain uses. A wrong guess can only make
+    verification FAIL, never pass, so the fallback does not weaken the gate."""
+    from cryptography.exceptions import UnsupportedAlgorithm
+    from cryptography.hazmat.primitives import hashes
+    try:
+        return cert.signature_hash_algorithm
+    except UnsupportedAlgorithm:
+        return hashes.SHA256()
+
+
+def _subject(cert):
+    """Subject as an RFC 4514 string, for the report only. Google's certs carry C=USA (3 letters);
+    older `cryptography` raises ValueError on that instead of warning, so fall back to the raw DER."""
+    try:
+        return cert.subject.rfc4514_string()
+    except ValueError:
+        # the subject is the last Name in the TBS before the key; its CN is the last CN AVA there
+        tbs = cert.tbs_certificate_bytes
+        i = tbs.rfind(b"\x06\x03\x55\x04\x03")
+        if i >= 0 and i + 7 <= len(tbs):
+            n = tbs[i + 6]
+            return "CN=" + tbs[i + 7:i + 7 + n].decode("ascii", "replace") + " (other attributes not parsed)"
+        return "subject unparsed"
+
+
 def _pss_for(cert):
-    """PSS padding matching a cert's RSASSA-PSS signature (salt = digest length, as issued)."""
+    """PSS padding matching a cert's RSASSA-PSS signature (salt = digest length, as issued; written as
+    the digest size so it also works on cryptography releases without PSS.DIGEST_LENGTH)."""
     from cryptography.hazmat.primitives.asymmetric import padding
-    return padding.PSS(mgf=padding.MGF1(cert.signature_hash_algorithm),
-                       salt_length=padding.PSS.DIGEST_LENGTH)
+    h = _cert_hash(cert)
+    return padding.PSS(mgf=padding.MGF1(h), salt_length=h.digest_size)
 
 
 def verify_signature(blob, sha384, root_cert_bytes=None):
@@ -112,10 +141,10 @@ def verify_signature(blob, sha384, root_cert_bytes=None):
 
     # root self-signed
     root.public_key().verify(root.signature, root.tbs_certificate_bytes, _pss_for(root),
-                             root.signature_hash_algorithm)
+                             _cert_hash(root))
     # signer issued by root
     root.public_key().verify(signer.signature, signer.tbs_certificate_bytes, _pss_for(signer),
-                             signer.signature_hash_algorithm)
+                             _cert_hash(signer))
     # endorsement signature over the golden measurement (RSA-4096 PSS / SHA-256, salt = digest)
     signer.public_key().verify(
         sig, golden_raw,
@@ -130,10 +159,10 @@ def verify_signature(blob, sha384, root_cert_bytes=None):
                  <= signer.not_valid_after.replace(tzinfo=utc))
     digest_ok = (signed_sha384 == sha384)
     return {
-        "root_cn": root.subject.rfc4514_string(),
+        "root_cn": _subject(root),
         "root_cert_sha256": root_fp,
         "root_trusted": True,
-        "signer_cn": signer.subject.rfc4514_string(),
+        "signer_cn": _subject(signer),
         "chain_ok": True,
         "endorsement_sig_ok": True,
         "signer_validity_ok": bool(in_window),

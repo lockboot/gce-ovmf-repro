@@ -6,7 +6,7 @@ FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential uuid-dev python3 python3-distutils git ca-certificates wget \
+        build-essential uuid-dev python3 python3-distutils python3-cryptography git ca-certificates wget \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s /usr/bin/python3 /usr/bin/python
 
@@ -22,7 +22,7 @@ RUN wget -qO /tmp/llvmobjdump.tar.xz https://commondatastorage.googleapis.com/ch
 ENV PATH=/opt/llvm-tools/bin:$PATH
 
 # NASM 3.x: GCE's build encodes `rep insw` as 66 f3 6d; NASM 2.13-2.16 emit f3 66 6d, NASM
-# 3.00-3.02 emit 66 f3 6d (PATCHES.md B5). Pinned and checksum-verified; edk2 finds it through
+# 3.00-3.02 emit 66 f3 6d (notes/PATCHES.md B5). Pinned and checksum-verified; edk2 finds it through
 # NASM_PREFIX=/opt/nasm/bin/ (set by the Makefile).
 ARG NASM_VERSION=3.01
 ARG NASM_SHA256=b7324cbe86e767b65f26f467ed8b12ad80e124e3ccb89076855c98e43a9eddd4
