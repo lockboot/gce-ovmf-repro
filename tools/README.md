@@ -94,6 +94,18 @@ FFS comparison), `fvreassemble.py` (rebuild an FV from the target's own FFS file
 `baseline-build.py` / `baseline-override.py` (the exact-hash baseline mechanism), `pcddb.py` /
 `pcdslots.py` / `pcdusers.py` (dynamic PCD databases and users).
 
+`anchormap.py MOD:FN [MOD:FN ...]` (lane6): classifies each non-exact function from liveness.py +
+rrdiff.py: ANCHOR (one ours->image register pair covers >=50% of the differing calls: try a single
+operand/pin lever), DIFFUSE (spread over many pairs), STRUCT? (instruction count or callee-saved set size
+differs: look for a missing/extra statement first).
+
+`itemmap.py OUR.map OUR.s TGT.s [LOW] [HIGH]` (lane5): ordered .rodata/.data item map, target vs built.
+Target positions come from pairing rip-relative data references in order of appearance (valid when the code
+is near byte-exact); prints both ordered lists and the step where items move, appear or disappear.
+
+`rodata_order.py OUR.map OUR.efi TGT.efi [NAME=0xADDR ...]` (lane5): derives the target .rodata symbol
+order by unique value match (zero or ambiguous items via NAME=0xADDR overrides), to feed an ordering file.
+
 `clusterdrift.py <snap> [MODULE] [fn,fn,...]` (lane2/lane3): per-function size delta for a run of
 functions, built slot vs image slot (slot = next start - this start), image starts resolved by a
 region-constrained prologue search, changed prologues chained from the previous start. The standard
