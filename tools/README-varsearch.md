@@ -61,6 +61,10 @@ Line-neutral (default beam):
   whole-function callee-saved assignment (read targets off rrdiff's sub-map). Skips vars whose own
   address is taken (`&p->member` is allowed). Lands only on dominant long-lived values; a value the
   image moves between registers mid-function needs a scoped pin, not a whole-lifetime one.
+  `VARSEARCH_PINMAP="Var=reg,Var=reg"` seeds both ops from a known image reg-map (only the mapped reg
+  per var, unmapped vars skipped; any register name accepted, e.g. rdi/rsi for MS-ABI callee-saved).
+  `regpinp.` ADDS a copy, so it only helps when the image itself copies the param; a param the image
+  receives straight into a callee-saved reg via the prologue gets worse under it.
 
 Line-shifting (only under `--allow-line-shift`, imm-exact leads):
 - `ternary.` (LHS=C?A:B -> if/else), `split.`/`combine.` (init<->decl+assign), `cacheptr.` (cache an

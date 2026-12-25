@@ -893,6 +893,23 @@ def mut_emptyasm_reg(fn):
 
 
 _REGPIN_CALLEE = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
+# Optional SEED from a known image reg-map (VARSEARCH_PINMAP="Var=reg,Var=reg,..."): when set, regpin /
+# regpinp emit ONLY the mapped register for a mapped variable and skip unmapped ones, so the beam composes
+# exactly the image's whole-function assignment instead of greedily discovering it (which can lock on a
+# wrong first pick). Read the targets off rrdiff's reg-sub map / the image prologue.
+_REGPIN_MAP = {}
+for _kv in os.environ.get("VARSEARCH_PINMAP", "").split(","):
+    if "=" in _kv:
+        _k, _v = _kv.split("=", 1)
+        _REGPIN_MAP[_k.strip()] = _v.strip()
+
+
+def _regpin_regs(name):
+    """Candidate registers for `name`: the single mapped reg if VARSEARCH_PINMAP set it, [] if a map is
+    set but omits name (skip), else the full callee-saved set."""
+    if _REGPIN_MAP:
+        return [_REGPIN_MAP[name]] if name in _REGPIN_MAP else []
+    return _REGPIN_CALLEE
 _REGPIN_DECL = re.compile(
     r"^(?P<indent>\s+)(?P<type>[A-Za-z_]\w*)(?P<mid>\s+\**\s*|\s*\**\s+)(?P<name>[A-Za-z_]\w*)\s*;\s*$")
 _REGPIN_SKIP = {"return", "if", "for", "while", "do", "switch", "else", "register", "STATIC", "CONST"}
@@ -927,7 +944,7 @@ def mut_regpin(fn):
                      if re.search(r"(?<![=!<>])\b" + re.escape(name) + r"\s*=\s*[^=]", lines[j])), None)
         if defj is None or "__asm__" in lines[defj]:
             continue
-        for reg in _REGPIN_CALLEE:
+        for reg in _regpin_regs(name):
             nl = list(lines)
             nl[i] = '%sregister %s%s%s __asm__ ("%s");' % (
                 m.group("indent"), m.group("type"), m.group("mid"), name, reg)
@@ -980,11 +997,12 @@ def mut_regpin_param(fn):
         if re.search(r"&\s*" + re.escape(name) + r"\b(?!\s*(?:->|\.|\[))", fn):
             continue                              # address of the param itself taken -> cannot pin
         pr = name + "_r"
-        for reg in _REGPIN_CALLEE:
+        for reg in _regpin_regs(name):
             body = [re.sub(r"\b" + re.escape(name) + r"\b", pr, ln) if i > bl else ln
                     for i, ln in enumerate(lines)]
             body[host] = body[host].rstrip() + \
-                ' register %s%s%s __asm__ ("%s") = %s;' % (typ, mid, pr, reg, name)
+                ' register %s%s%s __asm__ ("%s") = %s; __asm__ ("" : "+r" (%s));' % (
+                    typ, mid, pr, reg, name, pr)
             yield ("regpinp.%s.%s" % (name, reg), "\n".join(body), None)
 
 
