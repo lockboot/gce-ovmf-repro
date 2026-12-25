@@ -38,7 +38,7 @@ by variants.capture (which resolves the TU that defines <Function>). FILE.c is t
 (<ctx>/source.c); X.ll is the emit output a lane may hand-edit. clang is /opt/clang (pinned); llc/opt
 are not in the toolchain, so codegen uses clang.
 """
-import argparse, json, os, shlex, subprocess, sys
+import argparse, json, os, re, shlex, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -286,6 +286,74 @@ def cmd_mir(a):
     sys.stdout.write(out)
 
 
+def rename_function_ll(text, fn, prefix="_r"):
+    """Rename every unnamed numbered SSA value and block label inside @fn to a named identifier, and
+    give the (unnamed) entry block an explicit label. LLVM's "unnamed values must appear in ascending
+    numeric order" rule only binds UNNAMED values, so once every value in the function is named a lane
+    can reorder phi incomings / instruction lines freely without tripping the verifier. The transform
+    is codegen-byte-neutral (names don't reach the object) -- cmd_name verifies that by default.
+    Scoped to the one function's span so it can't corrupt sibling functions. Returns (new_text, stats)."""
+    mdef = re.search(r'^define\b[^\n]*@' + re.escape(fn) + r'\(', text, re.M)
+    if not mdef:
+        sys.exit(f"[irlab name] function @{fn} not found in the .ll")
+    start = mdef.start()
+    mend = re.search(r'^\}', text[mdef.end():], re.M)
+    if not mend:
+        sys.exit(f"[irlab name] no closing brace for @{fn}")
+    end = mdef.end() + mend.end()
+    span = text[start:end]
+    hdr_end = span.index("{") + 1
+    header, body = span[:hdr_end], span[hdr_end:]
+    if re.search(r'%' + re.escape(prefix) + r'\d', span):
+        sys.exit(f"[irlab name] prefix {prefix!r} already appears in @{fn}; choose another with --prefix")
+    labeled = set(int(m.group(1)) for m in re.finditer(r'^\s*(\d+):', body, re.M))
+    defined = set(int(m.group(1)) for m in re.finditer(r'%(\d+)\s*=', span))
+    referenced = set(int(m.group(1)) for m in re.finditer(r'%(\d+)\b', span))
+    params = set(int(m.group(1)) for m in re.finditer(r'%(\d+)\b', header))
+    entry = referenced - labeled - defined - params   # referenced but no label/def/param => entry block
+    nm = lambda n: f"{prefix}{n}"
+    header2 = re.sub(r'%(\d+)\b', lambda m: '%' + nm(int(m.group(1))), header)
+    body2 = re.sub(r'%(\d+)\b', lambda m: '%' + nm(int(m.group(1))), body)
+    body2 = re.sub(r'^(\s*)(\d+):', lambda m: m.group(1) + nm(int(m.group(2))) + ':', body2, flags=re.M)
+    if len(entry) == 1:
+        body2 = "\n" + nm(next(iter(entry))) + ":\n" + body2.lstrip("\n")
+    elif len(entry) > 1:
+        sys.exit(f"[irlab name] ambiguous entry-block ids {sorted(entry)} in @{fn}")
+    new_span = header2 + body2
+    return text[:start] + new_span + text[end:], dict(labeled=len(labeled), defined=len(defined),
+                                                       params=sorted(params), entry=sorted(entry))
+
+
+def cmd_name(a):
+    meta, cdir = _ctx(a.module, a.function)
+    fn = a.fn or a.function
+    text = open(a.ll).read()
+    out, stats = rename_function_ll(text, fn, a.prefix)
+    out_host = os.path.abspath(a.out or os.path.join(cdir, "named.ll"))
+    open(out_host, "w").write(out)
+    rel = os.path.relpath(out_host, V.ROOT) if out_host.startswith(V.ROOT) else out_host
+    print(f"[irlab name] {a.module}.{fn}: named {stats['defined']} values, {stats['labeled']} labels, "
+          f"params {stats['params']}, entry {stats['entry']} -> {rel}", file=sys.stderr)
+    if not a.no_verify:
+        method = faithful_method(meta, cdir)   # same gate as cc: refuse if no faithful method
+        if method is None:
+            sys.exit(f"[irlab name] FIDELITY GATE: no faithful cc method for {a.module}.{fn}; cannot "
+                     f"verify byte-neutrality. Re-check the function before editing the named .ll.")
+        oo, no = os.path.join(cdir, "name_orig.obj"), os.path.join(cdir, "name_named.obj")
+        _cc_to_obj(meta, cdir, a.ll, oo, method)
+        _cc_to_obj(meta, cdir, out_host, no, method)
+        rb, _, _ = V.elf_function(no, fn)
+        ob, _, _ = V.elf_function(oo, fn)
+        for f in (oo, no):
+            try: os.remove(f)
+            except OSError: pass
+        ok = rb == ob
+        print(f"[irlab name] byte-neutral check (cc method={method}): orig={len(ob)}B named={len(rb)}B  "
+              f"{'EXACT -- safe to reorder in the named .ll' if ok else 'DIFF !! naming changed codegen; DO NOT use'}")
+        sys.exit(0 if ok else 1)
+    print(rel)
+
+
 def cmd_passes(a):
     print("verified -print-after pass names on the pinned clang:")
     for p in VERIFIED_PASSES:
@@ -307,6 +375,12 @@ def main():
     r.add_argument("--also", default=""); r.add_argument("--recapture", action="store_true"); r.set_defaults(handler=cmd_roundtrip)
     m = sub.add_parser("mir"); m.add_argument("module"); m.add_argument("function"); m.add_argument("ll")
     m.add_argument("--after", required=True); m.add_argument("--fn"); m.set_defaults(handler=cmd_mir)
+    n = sub.add_parser("name", help="rename unnamed numbered IR values in FN to named ones so phis/insns "
+                                     "can be reordered freely; verifies the rename is codegen-byte-neutral")
+    n.add_argument("module"); n.add_argument("function"); n.add_argument("ll")
+    n.add_argument("--fn"); n.add_argument("--out"); n.add_argument("--prefix", default="_r")
+    n.add_argument("--no-verify", action="store_true", help="skip the byte-neutral cc check")
+    n.set_defaults(handler=cmd_name)
     p = sub.add_parser("passes"); p.set_defaults(handler=cmd_passes)
     a = ap.parse_args()
     a.handler(a)
