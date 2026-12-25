@@ -94,6 +94,12 @@ FFS comparison), `fvreassemble.py` (rebuild an FV from the target's own FFS file
 `baseline-build.py` / `baseline-override.py` (the exact-hash baseline mechanism), `pcddb.py` /
 `pcdslots.py` / `pcdusers.py` (dynamic PCD databases and users).
 
+`clusterdrift.py <snap> [MODULE] [fn,fn,...]` (lane2/lane3): per-function size delta for a run of
+functions, built slot vs image slot (slot = next start - this start), image starts resolved by a
+region-constrained prologue search, changed prologues chained from the previous start. The standard
+measure for size-driven displacement: a function off by N bytes shifts everything after it. Needs
+`make diff MOD=<module>` first. Prefer it over rrdiff/funcorder windows, which bleed into neighbours.
+
 ## Specialised or historical
 
 `funcorder.py` and `liborder.py` / `liborder-search.py` / `libsearch.py` (earlier library-order
