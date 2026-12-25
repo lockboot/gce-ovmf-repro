@@ -980,6 +980,23 @@ def _regpin_params(fn):
     return out
 
 
+_STRLIT = re.compile(r'"(?:\\.|[^"\\])*"' + r"|'(?:\\.|[^'\\])*'")
+
+
+def _rename_ident_outside_strings(line, name, repl):
+    """Rename whole-word `name` -> `repl` in a C source line, but NEVER inside a string or char literal
+    (renaming a param inside a DEBUG format string corrupts the string bytes / printed output -- a
+    behaviour change). Splits the line on string/char literals and substitutes only in the code spans."""
+    pat = r"\b" + re.escape(name) + r"\b"
+    out, last = [], 0
+    for m in _STRLIT.finditer(line):
+        out.append(re.sub(pat, repl, line[last:m.start()]))
+        out.append(m.group(0))            # literal left untouched
+        last = m.end()
+    out.append(re.sub(pat, repl, line[last:]))
+    return "".join(out)
+
+
 def mut_regpin_param(fn):
     """(ours) Pin a PARAMETER to a specific callee-saved register via a register-copy local:
     `register T p_r __asm__ ("rNN") = p;` appended to the first decl line (line-neutral), with every
@@ -998,7 +1015,7 @@ def mut_regpin_param(fn):
             continue                              # address of the param itself taken -> cannot pin
         pr = name + "_r"
         for reg in _regpin_regs(name):
-            body = [re.sub(r"\b" + re.escape(name) + r"\b", pr, ln) if i > bl else ln
+            body = [_rename_ident_outside_strings(ln, name, pr) if i > bl else ln
                     for i, ln in enumerate(lines)]
             body[host] = body[host].rstrip() + \
                 ' register %s%s%s __asm__ ("%s") = %s; __asm__ ("" : "+r" (%s));' % (
@@ -1072,7 +1089,8 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_uncache, safe=False),
     _op_from_whole(mut_assertblock), _op_from_whole(mut_moveassign, safe=False),
     _op_from_whole(mut_castparam, safe=False),
-    _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap), _op_from_whole(mut_debugargs),
+    _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap),
+    _op_from_whole(mut_debugargs, safe=False),   # permutes DEBUG varargs -> CHANGES printed output; LEAD only
     _op_from_whole(mut_pointerwalk),
     _op_from_whole(mut_emptyasm_reg),   # (ours) asm register-pin; lane5-validated G187
     _op_from_whole(mut_regpin),         # (ours) explicit-register pin of a local; beam composes multi-pins

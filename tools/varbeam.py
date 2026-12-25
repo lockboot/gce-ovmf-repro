@@ -54,6 +54,27 @@ def fncmp_bounds(mod, fn, snap):
     return None
 
 
+_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"' + r"|'(?:\\.|[^'\\])*'")
+
+
+def body_literals(text):
+    """Every string/char literal in the function body, as a sorted multiset. A behaviour-preserving
+    mutation never changes a literal -- printed output (DEBUG/ASSERT format strings) is behaviour -- so a
+    candidate whose literals differ from _orig's is rejected (defence-in-depth, independent of operator
+    correctness; catches e.g. an identifier rename that leaked into a format string)."""
+    return sorted(_LITERAL.findall(text))
+
+
+def debug_arglists(text):
+    """Ordered arg list of each DEBUG((LEVEL, FMT, ...)) call (normalised), to catch DEBUG-argument
+    REORDERING -- which changes which value prints at each %spec (garbage output) while leaving the
+    format STRING unchanged, so the literal gate misses it. None if the parser is unavailable."""
+    try:
+        return [[a.strip() for a in args] for _s, _e, args in VS._debug_calls(text)]
+    except Exception:
+        return None
+
+
 _CALLSYM = re.compile(r"\bcallq?\s+0x[0-9a-f]+\s+<([^>+]+)")
 
 
@@ -222,6 +243,8 @@ def safe_tag(label):
 def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow_shift,
                 max_cand, allow_unsafe, tokens=()):
     orig_fn = base[s:e]
+    orig_literals = body_literals(orig_fn)      # behaviour oracle refs computed once
+    orig_dbgargs = debug_arglists(orig_fn)
 
     def materialize(fn_text):
         # when mutating an inlined callee (sfunc != func), splice it back into the whole file so
@@ -285,6 +308,12 @@ def beam_search(mod, func, base, s, e, sfunc, ops, tr, snap, beam_k, gens, allow
             vtext, trail, uns = meta[st]
             if tokens and any(t not in vtext for t in tokens):
                 rejected_behaviour += 1
+                continue
+            if body_literals(vtext) != orig_literals:        # a string/char literal changed (printed output)
+                rejected_behaviour += 1
+                continue
+            if "dbgargs" not in trail and debug_arglists(vtext) != orig_dbgargs:
+                rejected_behaviour += 1                       # DEBUG args reordered by an op that doesn't own them
                 continue
             if base_anchors is not None and row.get("anchors") is not None \
                     and row["anchors"] != base_anchors:
