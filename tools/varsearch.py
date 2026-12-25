@@ -892,6 +892,49 @@ def mut_emptyasm_reg(fn):
             yield ("asmpin.%s.L%d" % (var, i), "\n".join(lines[:i] + [s + pin] + lines[i + 1:]), None)
 
 
+_REGPIN_CALLEE = ["rbx", "rbp", "r12", "r13", "r14", "r15"]
+_REGPIN_DECL = re.compile(
+    r"^(?P<indent>\s+)(?P<type>[A-Za-z_]\w*)(?P<mid>\s+\**\s*|\s*\**\s+)(?P<name>[A-Za-z_]\w*)\s*;\s*$")
+_REGPIN_SKIP = {"return", "if", "for", "while", "do", "switch", "else", "register", "STATIC", "CONST"}
+
+
+def mut_regpin(fn):
+    """(ours) Pin a decl-block local to a SPECIFIC callee-saved register:
+    `register T x __asm__ ("rNN");` + `__asm__ ("" : "+r" (x));` appended same-line to x's first
+    definition (placement is decisive -- lane2/lane6). One variant per (local, reg); the beam composes
+    several to reproduce the image's whole-function register assignment (read the targets off rrdiff's
+    reg-sub map). Skips address-taken locals (cannot take & of a register var) and already-register/pinned
+    ones. Line-neutral (same-line additions). safe: behaviour-preserving."""
+    lines = fn.split("\n")
+    bl = fn[:fn.index("{")].count("\n")
+    decls = []
+    for i in range(bl + 1, len(lines)):
+        s = lines[i]
+        if not s.strip():
+            if decls:
+                break
+            continue
+        m = _REGPIN_DECL.match(s)
+        if m and m.group("type") not in _REGPIN_SKIP:
+            decls.append((i, m))
+        else:
+            break
+    for i, m in decls:
+        name = m.group("name")
+        if re.search(r"&\s*" + re.escape(name) + r"\b", fn):
+            continue  # address-taken -> cannot pin to a register
+        defj = next((j for j in range(i + 1, len(lines))
+                     if re.search(r"(?<![=!<>])\b" + re.escape(name) + r"\s*=\s*[^=]", lines[j])), None)
+        if defj is None or "__asm__" in lines[defj]:
+            continue
+        for reg in _REGPIN_CALLEE:
+            nl = list(lines)
+            nl[i] = '%sregister %s%s%s __asm__ ("%s");' % (
+                m.group("indent"), m.group("type"), m.group("mid"), name, reg)
+            nl[defj] = lines[defj].rstrip() + ' __asm__ ("" : "+r" (%s));' % name
+            yield ("regpin.%s.%s" % (name, reg), "\n".join(nl), None)
+
+
 # Line-neutral operators (safe for the default beam) and the non-line-neutral ones (reached only under
 # --allow-line-shift; the driver's line_neutral(ORIGINAL_base_fn, variant) gate drops them otherwise).
 # Each label carries a category prefix for provenance/weighting: type. ptype. castparam. declswap.
@@ -910,6 +953,7 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap), _op_from_whole(mut_debugargs),
     _op_from_whole(mut_pointerwalk),
     _op_from_whole(mut_emptyasm_reg),   # (ours) asm register-pin; lane5-validated G187
+    _op_from_whole(mut_regpin),         # (ours) explicit-register pin of a local; beam composes multi-pins
     mut_earlyreturn,          # already yields (label, text)
     # mut_funclinkage is intentionally NOT in the beam: toggling the MEASURED function's own linkage
     # only changes its symbol/emission-ORDER (a full-build .text effect varbeam cannot see), not its
