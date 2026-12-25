@@ -9,6 +9,5 @@
 BdsDxe                  source      G24 revs 1-6, G38 (FallbackEmulationLib behaviour confirmed against the image HLIL), G39, G94, G37 rev 5; residue BmBoot.c layout (lane4), BdsPlatform.c NvVars dead-code lines (lane3), register-choice differences (source/IR, open), library order, PvUefiLib bytes
 QemuFwCfgAcpiPlatform   source      G19 revs 3-7 (rev 7: out-of-line GetPciInfo with growing buffer, upstream rollback, Stage1/2 and DumpBytes as in the image); 48064 vs 48000; residue register-choice differences (source/IR, open)/block placement (gapaudit net -16, closure 0); Size < 0x21 check meaning undecoded
 SecurityStubDxe         source      B13; SNP page-state via the real AmdSvsmLib (G47 rev 2); residue PvUefiLib crypto bytes
-TdxDxe                  source      G16 revs 1-5, U19/U20; 64 B short; residue TdxDxeEntryPoint register-choice differences (source/IR, open) and stack colouring (image spills Features0; every slot maps to an existing local; lane4)
 
 
