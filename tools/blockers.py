@@ -31,6 +31,8 @@ from independently resolved prologues; relocated-byte comparison). UNRESOLVED fu
 blind spots and are reported as UNVERIFIED, never silently folded into "exact".
 
 Read-only. Requires `make asmdiff MOD=<MODULE>` first (uses out/<snap>/diff/*.s and the .efi files).
+Resolves out/ relative to the CURRENT DIRECTORY (like fncmp), so run it from the worktree root whose
+build you want to inspect -- main's copy run from another worktree reads THAT worktree's out/.
 Usage: python3 -I tools/blockers.py <MODULE|all> [snap]
 """
 import importlib.util
@@ -38,7 +40,6 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
 
 
 def _load(name):
@@ -116,7 +117,7 @@ def masked_exact_set(mod, snap):
     functions that funcmatch can place and prove byte-exact (fncmp's blind spots, not blockers)."""
     import re
     import subprocess
-    d = os.path.join(ROOT, f"out/{snap}")
+    d = f"out/{snap}"
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "funcmatch.py"),
                         f"{d}/diff/{mod}.tgt.s", f"{d}/diff/{mod}.built.s", f"{d}/{mod}.map"],
                        capture_output=True, text=True)
@@ -210,9 +211,9 @@ def report(mod, snap):
         print(f"## {mod}\nSKIPPED: {e}\n")
         return
     rows, order = classify_functions(ctx)
-    mapfile = os.path.join(ROOT, f"out/{snap}/{mod}.map")
+    mapfile = f"out/{snap}/{mod}.map"
     syms = metrics.map_symbols(mapfile)
-    d = os.path.join(ROOT, f"out/{snap}")
+    d = f"out/{snap}"
     # funcmatch-based placement catches movers fncmp leaves UNRESOLVED (tiny non-unique prologues),
     # e.g. PvUefiIsConfidential; cross-checked against fncmp's exactness below.
     ma = metrics.analyze(f"{d}/diff/{mod}.tgt.s", f"{d}/diff/{mod}.built.s", mapfile,
@@ -339,7 +340,7 @@ def report(mod, snap):
 
 
 def diff_modules(snap):
-    cmp_txt = os.path.join(ROOT, f"out/{snap}/compare.txt")
+    cmp_txt = f"out/{snap}/compare.txt"
     if not os.path.exists(cmp_txt):
         sys.exit(f"no {cmp_txt}; run `make compare` first")
     return list(metrics.diff_modules(cmp_txt))
