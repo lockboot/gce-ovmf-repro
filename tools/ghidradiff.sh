@@ -8,7 +8,10 @@ set -euo pipefail
 MODULE="${1:?MODULE}"; FN="${2:?FN}"; SNAP="${3:-clang-llvmorg-24-init-211-g4584a648-1}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
 export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-25-openjdk-amd64}"
-GHIDRA="$ROOT/../ghidra_12.2_PUBLIC"; HL="$GHIDRA/support/analyzeHeadless"
+GHIDRA="${GHIDRA_HOME:-}"
+for g in "$GHIDRA" "$ROOT/work/ghidra_12.2_PUBLIC" "$ROOT/../ghidra_12.2_PUBLIC"; do [ -n "$g" ] && [ -x "$g/support/analyzeHeadless" ] && { GHIDRA="$g"; break; }; done
+[ -x "$GHIDRA/support/analyzeHeadless" ] || { echo "ghidradiff: Ghidra not found (set GHIDRA_HOME)"; exit 2; }
+HL="$GHIDRA/support/analyzeHeadless"
 SDIR="$HERE/ghidra"; OUT="$ROOT/out/$SNAP"
 SC="$(mktemp -d "${TMPDIR:-/tmp}/ghd.XXXXXX")"; trap 'rm -rf "$SC"' EXIT
 
