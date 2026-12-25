@@ -921,8 +921,8 @@ def mut_regpin(fn):
             break
     for i, m in decls:
         name = m.group("name")
-        if re.search(r"&\s*" + re.escape(name) + r"\b", fn):
-            continue  # address-taken -> cannot pin to a register
+        if re.search(r"&\s*" + re.escape(name) + r"\b(?!\s*(?:->|\.|\[))", fn):
+            continue  # address of the variable itself taken -> cannot pin (member/elem address is fine)
         defj = next((j for j in range(i + 1, len(lines))
                      if re.search(r"(?<![=!<>])\b" + re.escape(name) + r"\s*=\s*[^=]", lines[j])), None)
         if defj is None or "__asm__" in lines[defj]:
@@ -933,6 +933,59 @@ def mut_regpin(fn):
                 m.group("indent"), m.group("type"), m.group("mid"), name, reg)
             nl[defj] = lines[defj].rstrip() + ' __asm__ ("" : "+r" (%s));' % name
             yield ("regpin.%s.%s" % (name, reg), "\n".join(nl), None)
+
+
+_REGPIN_PARAM = re.compile(
+    r"^\s*(?:IN\s+OUT|IN|OUT)?\s*(?P<type>[A-Za-z_]\w*)(?P<mid>[\s\*]+)(?P<name>[A-Za-z_]\w*)\s*(?:OPTIONAL)?\s*$")
+
+
+def _regpin_params(fn):
+    """[(type, mid, name)] of the function's signature parameters (skips VOID)."""
+    op = fn.index("(")
+    depth = 0
+    close = op
+    for i in range(op, len(fn)):
+        if fn[i] == "(":
+            depth += 1
+        elif fn[i] == ")":
+            depth -= 1
+            if depth == 0:
+                close = i
+                break
+    out = []
+    for part in fn[op + 1:close].split(","):
+        part = part.strip()
+        if not part or part.replace(" ", "") in ("VOID", "void"):
+            continue
+        m = _REGPIN_PARAM.match(part)
+        if m:
+            out.append((m.group("type"), m.group("mid"), m.group("name")))
+    return out
+
+
+def mut_regpin_param(fn):
+    """(ours) Pin a PARAMETER to a specific callee-saved register via a register-copy local:
+    `register T p_r __asm__ ("rNN") = p;` appended to the first decl line (line-neutral), with every
+    body use of p renamed to p_r. The beam composes these with mut_regpin's local pins + cond reorders
+    to reproduce a whole-function callee-saved assignment whose values are parameters. safe, behaviour-
+    preserving (p_r starts = p and carries all uses). Refuses address-taken params (& of a register var
+    is illegal)."""
+    lines = fn.split("\n")
+    bl = fn[:fn.index("{")].count("\n")           # line index of the opening '{'
+    host = next((i for i in range(bl + 1, len(lines))
+                 if lines[i].strip() and _REGPIN_DECL.match(lines[i])), None)
+    if host is None:
+        return
+    for typ, mid, name in _regpin_params(fn):
+        if re.search(r"&\s*" + re.escape(name) + r"\b(?!\s*(?:->|\.|\[))", fn):
+            continue                              # address of the param itself taken -> cannot pin
+        pr = name + "_r"
+        for reg in _REGPIN_CALLEE:
+            body = [re.sub(r"\b" + re.escape(name) + r"\b", pr, ln) if i > bl else ln
+                    for i, ln in enumerate(lines)]
+            body[host] = body[host].rstrip() + \
+                ' register %s%s%s __asm__ ("%s") = %s;' % (typ, mid, pr, reg, name)
+            yield ("regpinp.%s.%s" % (name, reg), "\n".join(body), None)
 
 
 # Line-neutral operators (safe for the default beam) and the non-line-neutral ones (reached only under
@@ -954,6 +1007,7 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_pointerwalk),
     _op_from_whole(mut_emptyasm_reg),   # (ours) asm register-pin; lane5-validated G187
     _op_from_whole(mut_regpin),         # (ours) explicit-register pin of a local; beam composes multi-pins
+    _op_from_whole(mut_regpin_param),   # (ours) explicit-register pin of a PARAM (register-copy + rename)
     mut_earlyreturn,          # already yields (label, text)
     # mut_funclinkage is intentionally NOT in the beam: toggling the MEASURED function's own linkage
     # only changes its symbol/emission-ORDER (a full-build .text effect varbeam cannot see), not its

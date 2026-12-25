@@ -54,6 +54,13 @@ Line-neutral (default beam):
   `!EFI_ERROR`<->`==EFI_SUCCESS`, if(C){ASSERT(FALSE)}<->ASSERT(!C)
 - `deadinit.` — drop a dead initialiser;  `while.` — for<->while;  `uncache.` — re-inline a cached field
 - `static.`/`unstatic.` — toggle STATIC on a local (emission/DCE lever)
+- `regpin.` / `regpinp.` (ours) — pin a LOCAL / PARAM to a specific callee-saved register via
+  `register T x __asm__("rNN")` + same-line `__asm__("":"+r"(x))` at the first def (a param goes
+  through a register-copy local `p_r` appended to the first decl line, with body uses renamed). One
+  variant per (var, reg) over {rbx,rbp,r12,r13,r14,r15}; the beam composes several to reproduce a
+  whole-function callee-saved assignment (read targets off rrdiff's sub-map). Skips vars whose own
+  address is taken (`&p->member` is allowed). Lands only on dominant long-lived values; a value the
+  image moves between registers mid-function needs a scoped pin, not a whole-lifetime one.
 
 Line-shifting (only under `--allow-line-shift`, imm-exact leads):
 - `ternary.` (LHS=C?A:B -> if/else), `split.`/`combine.` (init<->decl+assign), `cacheptr.` (cache an
