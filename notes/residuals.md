@@ -18,7 +18,7 @@ per-function comparator): own-size delta (built − image) and positional-diverg
 | 2 | BdsDxe | FindBootCsvWithinDirectory | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G267 (ours)**; the faithful C is still −0xe, 143 div (counter direction, rsi→rdi bridge, one extra DebugPrint tail-merge; DEBUG gate counts equal, so no statement missing), open |
 | 3 | BdsDxe | ParseCsvAndAddBootOption | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G267 (ours)**; the faithful C is still +0x0, 3 div (loop increment order), open |
 | 4 | QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | EXACT | 0 | lane3 | **byte-exact at G259** (declaration order + bus update order, found by varbeam) |
-| 5 | QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | +0x2 | 1804 | lane6/lane5 | r13-vs-r12 cursor SIB knife-edge vs +53 shuffle insns |
+| 5 | QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G268 (ours)**; the faithful C is still +0x2, 1803 div (r12/r13 cursor vs +53 instructions; stack-slot order not reachable by declaration order, 7 builds), open |
 | 6 | SecurityStubDxe | PvUefiPkcs7GetSigners | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G265 (ours)**; the faithful C is still +0xf, 139 div (greedy packs 8/8 callee-saved; ours evicts 2), open |
 | 7 | SecurityStubDxe | IsCertHashFoundInDbx | EXACT (asm) | 0 | lane3 | **byte-exact via inline-asm sibling at G265 (ours)**; the faithful C is still +0x4, 119 div (F1 cleanup-sink vs F2 IsFound-spill), open |
 | 8 | TdxDxe | TdxDxeEntryPoint | EXACT | 0 | lane3 | **byte-exact at G260** (topology check reads TDCS_CTL into SysReturnData, as the image; TdxDxe IDENTICAL) |

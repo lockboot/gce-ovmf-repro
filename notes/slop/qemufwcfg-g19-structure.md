@@ -1,4 +1,4 @@
-> Correction (G19 rev 7): the growing-buffer function at t:0x662b is GetPciInfo (out of line in the image), not the loader read; InstallQemuFwCfgTables (t:0x6883) reads etc/table-loader size-first as upstream. See notes/g19-rev7-decode.md.
+> Correction (G19 rev 7): the growing-buffer function at t:0x662b is GetPciInfo (out of line in the image), not the loader read; InstallQemuFwCfgTables (t:0x6883) reads etc/table-loader size-first as upstream. See notes/slop/g19-rev7-decode.md.
 
 # QemuFwCfgAcpiPlatform (G19) -- InstallQemuFwCfgTables structural gap (handoff to the deep-dive lane)
 

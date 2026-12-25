@@ -70,7 +70,9 @@ FIXTURES = [
     ("BdsDxe", "CompareCsvTargetToBootLoader", "+0x0", "EXACT", None),
     ("BdsDxe", "ParseCsvAndAddBootOptionAsm", "+0x0", "EXACT", None),  # G267 asm sibling (faithful C: +0x0 DIFF)
     ("BdsDxe", "EmulateFallbackShim", "+0x0", "EXACT", None),      # byte-exact (G257), not chained
-    ("QemuFwCfgAcpiPlatform", "InstallQemuFwCfgTables", "+0x2", "DIFF",
+    # byte-exact since G268 (inline-asm sibling, ours); built from the faithful C it is +0x2 DIFF. Still
+    # bounded by BlobCompare's OWN prologue, never chained through the tiny comparator stubs.
+    ("QemuFwCfgAcpiPlatform", "InstallQemuFwCfgTables", "+0x0", "EXACT",
      lambda o: "bounded by next fn's own prologue, not chained" in o
                and re.search(r"next BlobCompare: 0x[0-9a-f]+ \(unique", o) is not None),
     ("QemuFwCfgAcpiPlatform", "ApplyPcdWindowOverrides", "+0x0", "EXACT", None),  # byte-exact since G259
@@ -99,7 +101,9 @@ FIXTURES = [
     # still exercises the re-align.)
     ("BdsDxe", "HiiGetStringEx", "+0x0", "EXACT", None),
     ("BdsDxe", "BmGetControllerName", "+0x0", "EXACT", None),
-    ("QemuFwCfgAcpiPlatform", "InstallCloudHvTablesTdx", "+0x0", "EXACT", lambda o: "lea target shifted" in o),
+    # Since G268 every module is IDENTICAL, so no live case of the offset-table re-align remains (it is
+    # kept in fncmp for future releases); this stays as a plain EXACT check.
+    ("QemuFwCfgAcpiPlatform", "InstallCloudHvTablesTdx", "+0x0", "EXACT", None),
     # v3 bounding-artifact fixes:
     # JumpToKernel -- was a byte-identical LoadLinuxLib asm stub whose next fn (FallbackEmulationEnabled)
     # resolved PAST its own successor, so fncmp had to read UNRESOLVED (never a false -0x76). Since G261

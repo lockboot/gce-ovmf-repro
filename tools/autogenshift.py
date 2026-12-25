@@ -25,7 +25,7 @@ The built AutoGen.c is also summarised by block (GUID definitions, PCD blocks, c
 prototypes, ...) with line ranges, so a shift can be read against where the blocks lie. NOTE: all
 code in AutoGen.c (hence all ASSERTs) follows every declaration block, so a constant shift says only
 "N more lines somewhere before the first ASSERT"; the per-block counts in the --json output are what
-the cross-module solve (notes/autogen-shift.md) works from.
+the cross-module solve (notes/slop/autogen-shift.md) works from.
 
 --json also records each module's linked library instances (link order, from the module's
 GNUmakefile) for the cross-module solve. Listings cached in out/autogenshift/. One summary line per

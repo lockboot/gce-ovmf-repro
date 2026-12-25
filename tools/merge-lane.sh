@@ -115,4 +115,4 @@ if [ -f notes/metrics.csv ]; then
     fi
   fi
 fi
-echo "Next: PATCHES.md / notes/module-status.txt, make progress, commit main."
+echo "Next: notes/PATCHES.md / notes/module-status.txt, make progress, commit main."

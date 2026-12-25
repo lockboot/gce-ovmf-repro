@@ -26,7 +26,7 @@ blob. Releasing another blob means adding its `SHA256SUMS` + `OBJ_` entry and ta
 1. **Reproducible build.** `SOURCE_DATE_EPOCH`, the pinned LLVM-trunk toolchain snapshot, and the
    fixed Blaze workspace path are all in the `Makefile`, so the build is deterministic and the
    embedded paths match Google's. `make build`/`make baseline` first runs the `patches` target, which
-   applies the carried GCE source patches (`patches/boringssl/*.patch`, PATCHES.md B100) to the
+   applies the carried GCE source patches (`patches/boringssl/*.patch`, notes/PATCHES.md B100) to the
    pinned submodule's working tree; `.gitmodules` marks that submodule `ignore=dirty` so the applied
    patch keeps the tree clean. The exact-hash build therefore includes those patches by construction.
 2. **Exact FD assembly.** `make baseline` rebuilds the `.fd` substituting Google's sections for the

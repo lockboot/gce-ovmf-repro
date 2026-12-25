@@ -2,7 +2,7 @@
 
 Root cause of the "heavy churn" (292/288): our semantic reconstruction chose different
 ARGUMENT ORDERS for the lib-internal helpers than Google. Behaviour is identical and already
-documented (notes/fallback-emulation-hlil.md); this is pure byte-exactness work. All helpers are
+documented (notes/slop/fallback-emulation-hlil.md); this is pure byte-exactness work. All helpers are
 external, non-EFIAPI (matches the image) - only the arg order differs. Fixing each helper's
 prototype + all call sites moves functions CODE-DIFF -> REGALLOC and makes callers anchor at the
 right target address.

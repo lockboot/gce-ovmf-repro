@@ -366,7 +366,14 @@ def main():
     if not os.path.exists(readme):
         return  # lane workspaces have no README.md; CSV + metrics.md are the deliverables there
     text = open(readme).read()
-    block = ("<!-- metrics:begin -->\n"
+    if not rows:
+        block = ("<!-- metrics:begin -->\n"
+                 f"Every module byte-identical: **0** differing bytes{delta(tb, 'diff_bytes')} (as of {now}; "
+                 "history: `notes/metrics.csv`).\n"
+                 "<!-- metrics:end -->")
+    else:
+        block = None
+    block = block or ("<!-- metrics:begin -->\n"
              f"Not yet byte-identical: {len(rows)} modules, **{tb}** differing bytes{delta(tb, 'diff_bytes')}, "
              f"**{ft - fx}** of {ft} functions not exact{delta(ft - fx, 'functions_not_exact')}, "
              f"**{ip}** of {ft} in place{delta(ip, 'functions_in_place')}, order {100 * agree / max(1, placed):.1f}% "

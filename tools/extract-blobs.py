@@ -3,7 +3,7 @@
 
 usage: extract-blobs.py <image.fd> <edk2 tree>
 
-Writes, next to the committed binary INFs (PATCHES.md F2/F4), the files they reference:
+Writes, next to the committed binary INFs (notes/PATCHES.md F2/F4), the files they reference:
   OvmfPkg/Csm/Csm16/Csm16.bin
 These are Google's binaries, taken from the image at build time and never committed. Each one is a
 gap in the from-source reproduction; delete its entry here once its source is reconstructed.

@@ -1,7 +1,7 @@
 # lane5 (U38): AmdSevDxe SEV live-migration backport — decode + plan
 
 Task (lane1): backport the KVMKVMKVM/SevLiveMigrationEnabled live-migration support missing from
-AmdSevDxe (gap audit: notes/gap-audit.md, out/gapaudit/AmdSevDxe.txt). SEV-only, LOWEST trust
+AmdSevDxe (gap audit: notes/slop/gap-audit.md, out/gapaudit/AmdSevDxe.txt). SEV-only, LOWEST trust
 priority (the TDX image never executes it at runtime; code must still be present for byte-identity).
 
 ## Provenance (confirmed)

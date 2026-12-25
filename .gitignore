@@ -8,6 +8,3 @@
 /boringssl/
 /work/
 __pycache__/
-# Security material under embargo until the user has triaged it (not published).
-/notes/security/
-/SECURITY.md

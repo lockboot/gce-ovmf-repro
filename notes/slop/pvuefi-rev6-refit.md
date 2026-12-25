@@ -119,7 +119,7 @@ Fully decoded target SecurityStubDxe. Corrections to the plan above:
   GuardAfter[SIZE_4KB]; } mRequestBlock + `#define mRequest (mRequestBlock.Request)`, so the 4 KiB
   guards survive -gc-sections. Do not disturb when reordering.
 - Charter: NO explanatory comments in reconstruction source (they shift __LINE__); explanations go
-  in commit messages / PATCHES.md; code-free lines only as image-proven "(placeholder, ours)".
+  in commit messages / notes/PATCHES.md; code-free lines only as image-proven "(placeholder, ours)".
 
 ## Tooling
 - variants.py (copied to work/build/tools/): `capture PvUefiPei <Fn> --target-range S-E`, then

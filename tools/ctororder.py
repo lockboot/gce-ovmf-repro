@@ -3,7 +3,7 @@
 
 The constructor call order is BaseTools' Kahn sort over the dependency graph; a difference that is NOT
 just a __LINE__ shift is a library constructor-ORDER difference, often fixable by reordering
-[LibraryClasses] in a single-consumer library INF we wrote (see notes/autogen-restructure-lane5.md,
+[LibraryClasses] in a single-consumer library INF we wrote (see notes/slop/autogen-restructure-lane5.md,
 the SecurityStubDxe/PvUefiCryptLib case).
 
 Method: our order is read straight from the built DEBUG/AutoGen.c (ground truth). The image order is

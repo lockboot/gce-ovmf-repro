@@ -8,7 +8,7 @@ For every measured module, parses the built DEBUG/AutoGen.c into declarations an
 FixedAtBuild PCD 1, module dynamic PCD 0) and takes the linked library instances from the JSON.
 
 --model current   residual = measured shift (target line - built line).
---model snp       residual after the notes/autogen-shift.md hypothesis: Google's 18 lines in every
+--model snp       residual after the notes/slop/autogen-shift.md hypothesis: Google's 18 lines in every
                   MemEncryptSevLib/CcExitLib/AmdSvsmLib user are AmdSvsmLib's [Pcd]
                   PcdOvmfSnpSecretsBase/Size (not the G12 PvUefiSharedMem pair in the SEV INFs),
                   the real AmdSvsmLib is linked everywhere (no Null), PvUefiLib consumers declare the

@@ -1,7 +1,7 @@
 # PvUefiLib reconstruction notes (G21/G22/G23)
 
 Working notes for reconstructing GCE's `PvUefiLib` + `PvUefiPei` + `PvUefiRuntimeDxe` from source.
-Starting outline: `PVUEFI.md` (what it is, who links it, the function table). This file is the
+Starting outline: `notes/slop/PVUEFI.md` (what it is, who links it, the function table). This file is the
 per-function decode as it's pinned down. Source: `modules/tdx/PvUefiPei.{efi,txt}` (BN HLIL), ASSERT
 file:line, strings. Companion method/playbook: `tools/reconstruct-module.md` (byte-matching levers).
 Branch: `pvuefi-repro` off goog-repro `a0bc8d210b`. Integrator: the OVMF-build session.

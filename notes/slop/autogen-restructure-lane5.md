@@ -1,4 +1,4 @@
-# lane5: AutoGen-18 restructure (lane1's notes/autogen-shift.md plan)
+# lane5: AutoGen-18 restructure (lane1's notes/slop/autogen-shift.md plan)
 
 ## Steps 1+2 DONE + committed 2954be140f (on a385a9657d), verified no-loss
 - Step 1: dropped the stand-in [FixedPcd] PcdOvmfPvUefiSharedMemBase/Size (G12) from

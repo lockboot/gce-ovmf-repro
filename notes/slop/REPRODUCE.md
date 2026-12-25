@@ -1,6 +1,6 @@
 # Reproducing GCE's virtual firmware: approach and instructions
 
-Handoff for an agent/engineer starting the reproduction effort. Self-contained; read `NOTES-GOOG-EDK2.md`
+Handoff for an agent/engineer starting the reproduction effort. Self-contained; read `notes/security/slop/NOTES-GOOG-EDK2.md`
 in this directory for the full findings, and `README.md` for the artifacts and tooling. This dir is
 gitignored.
 
@@ -44,7 +44,7 @@ strategy above. If the toolchain cannot be pinned exactly, the fallback claim st
 measured-boot-critical module reproduced to code-equivalence from edk2-stable<tag>, the only deltas being
 the reconstructed PvUefi host-call patches" - sufficient for the trust question either way.
 
-## What is already known (from NOTES-GOOG-EDK2.md)
+## What is already known (from notes/security/slop/NOTES-GOOG-EDK2.md)
 
 - Base: Google says the fork is on **`edk2-stable202302`** + patches (issue #38, 2024-08). But our 2026
   binaries carry `AmdSvsmLib` and `Found SVSM vTPM` (added upstream after 202302), so the actual base is
@@ -107,7 +107,7 @@ module reaching byte-identity as proof the environment is pinned before trusting
 - For modules that still differ after normalization, compare the **decompilation** (Binary Ninja HLIL)
   function-by-function against `modules/tdx/*.txt`, not the bytes. `hlil.py` navigates the exports.
 - For the patched modules, do not expect a match: characterize the delta (what the PvUefi patch adds),
-  building on the host-delegation findings already in `NOTES-GOOG-EDK2.md`.
+  building on the host-delegation findings already in `notes/security/slop/NOTES-GOOG-EDK2.md`.
 
 ### Phase 5 - deliverable
 A per-module table: `module -> reproduced (identical / path-only / code-diff / patched-unreproducible)`,

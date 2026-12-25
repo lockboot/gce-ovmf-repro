@@ -28,7 +28,7 @@ without the rest of the library, so that part is likely a separate header or sma
 | `PvUefiCall` | main call path: request block in memory, address written to the device |
 | `PvUefiPortIOCall` | alternative call path that streams the request through the port |
 | `PvUefiGetVariable`, `PvUefiSetVariable`, `PvUefiGetNextVariableName`, `PvUefiQueryVariableInfo`, `PvUefiRegisterLockedVariable`, `PvUefiSetMode` | UEFI variable service (consumed by `PvUefiRuntimeDxe`); logs `GetVariable(%s, %g, %d)` etc. |
-| `PvUefiAuthenticodeVerify`, `PvUefiPkcs7GetSigners`, `PvUefiX509GetTbsCert` | Secure Boot crypto on the host; called from GCE's `BaseCryptLib` (`AuthenticodeVerify`, `Pkcs7GetSigners`, `X509GetTBSCert`, see PATCHES.md B13) |
+| `PvUefiAuthenticodeVerify`, `PvUefiPkcs7GetSigners`, `PvUefiX509GetTbsCert` | Secure Boot crypto on the host; called from GCE's `BaseCryptLib` (`AuthenticodeVerify`, `Pkcs7GetSigners`, `X509GetTBSCert`, see notes/PATCHES.md B13) |
 | `PvUefiGetFirmwareInfo` | firmware version query (ASSERT `DataSize == sizeof (FirmwareVersion)`) |
 | `PvUefiLogBootInfo`, `PvUefiLogModuleLoadEvent` | telemetry to the host (module loads from DxeCore; one-way, result only logged) |
 | `PvUefiKernelPageTablesEnabled` | a host-provided flag (consumer to be identified) |
@@ -43,7 +43,7 @@ without the rest of the library, so that part is likely a separate header or sma
   (a union: `mRequestWrapper.mRequestStruct.Pkcs7GetSigners.BufferSize` etc.). Size 0x145B0 bytes (~83 KB)
   as copied by `PvUefiCall`. Bounded by FixedAtBuild `PcdOvmfPvUefiSharedMemSize`
   (ASSERT `sizeof (PVUEFI_REQUEST_V1) <= PcdOvmfPvUefiSharedMemSize`). The call code is logged as
-  `PVUEFI_CALL=%d`; AuthenticodeVerify is code 6 (NOTES-GOOG-EDK2.md).
+  `PVUEFI_CALL=%d`; AuthenticodeVerify is code 6 (notes/security/slop/NOTES-GOOG-EDK2.md).
 - **`PvUefiCall`** (PvUefiPei `sub_89c881`):
   1. Choose where the request lives. Either a fixed physical address (default 0x1600000, kept in a
      global, presumably for non-confidential guests) or memory shared with the host
@@ -80,7 +80,7 @@ at least ~1420 lines. These line numbers are reconstruction targets: they are em
   guest must treat every response as attacker-controlled. Checks to make in the reconstruction: bounds
   on every response length copied back into guest buffers (e.g. the `Pkcs7GetSigners` size asserts are
   ASSERTs only, compiled into this DEBUG build but not a production guard), and that no response is
-  ever used as code or a code pointer (NOTES-GOOG-EDK2.md "PvUefi call sites" found data only).
+  ever used as code or a code pointer (notes/security/slop/NOTES-GOOG-EDK2.md "PvUefi call sites" found data only).
 - The Secure Boot decision is the host's (`PvUefiAuthenticodeVerify`), as already established.
 - The fixed-address path (0x1600000) writes the request into guest memory at a host-known address
   outside the shared-page scheme; worth confirming it is never taken in a TD.
@@ -92,5 +92,5 @@ at least ~1420 lines. These line numbers are reconstruction targets: they are em
 2. Write `GooglePkg/Library/PvUefiLib` (+ a `GooglePkg.dec` with `PcdOvmfPvUefiSharedMemSize` and the
    protocol/GUIDs), matching the ASSERT line numbers above, and verify per function with
    `tools/funcmatch.py` in the smallest consumer first (Tcg2Pei or PlatformPei).
-3. Then the GCE `BaseCryptLib` Pk files (PATCHES.md B13), `PvUefiPei`, `PvUefiRuntimeDxe`, and the
+3. Then the GCE `BaseCryptLib` Pk files (notes/PATCHES.md B13), `PvUefiPei`, `PvUefiRuntimeDxe`, and the
    PvUefi call sites in the patched standard modules.
