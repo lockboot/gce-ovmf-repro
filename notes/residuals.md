@@ -144,9 +144,11 @@ work/lane2/bdsdxe-cluster-held.patch.
   edk2-stable202302. Ruled out (lane5 ledger): upstream revisions (c230c002ac built, no-op; no post-CVE
   revision differs in codegen), branch-probability hints (no-op), exit/label restructurings (dedicated
   abort label, shared Abort: label; both reduce to the same IR), constant pins (move size, wrong direction).
-  Open: a source variant with the same call and constant census (10 direct, 4 indirect, 2 EFI_ABORTED movabs)
-  but a different control structure. Candidates not yet built: a found-flag that replaces the Status writes,
-  and moving the HashCtx allocation relative to the cert-length checks. Held at +4 while those are queued.
+  Built and ruled out on 2026-12-25 (lane5 ledger O1-O4): late Status init, found-flag/default-success with a
+  cold Abort exit, literal return in the mainline exit (all reduce to the same IR as ours), and hoisting the
+  length arithmetic above the HashCtx AllocatePool (-1 byte, but the image computes it after FreePool, as ours
+  does; reverted). Per-value use counts match (EFI_ABORTED 2/2, calls 14/14). Held at +4; open: what source
+  structure makes clang treat the hash-failure exit as cold in the image.
 
 - **Tcg2MeasureGptTable** (0.731, +0x7). The measurement path is reconstructed (measure the GPT to the CC
   log, and, when the PCD is set, also to the TPM) and committed. (Correction, lane6 dossier 2026-12-25: there is no liveness pin in
