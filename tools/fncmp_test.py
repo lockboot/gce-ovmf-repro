@@ -58,16 +58,18 @@ FIXTURES = [
     ("BdsDxe", "ReadFileToNewBuffer", "-0x4", "DIFF", None),       # clusterdrift mis-brackets
     ("BdsDxe", "FindBootCsvWithinDirectory", "-0xe", "DIFF",
      lambda o: "call-target anchor" in o),                # ambiguous prologue -> caller anchor
-    ("BdsDxe", "CompareCsvTargetToBootLoader", "+0x10", "DIFF", None),
+    # CompareCsv is byte-exact since G255 (was +0x10 DIFF at 60467f5335); EmulateFallbackShim byte-exact
+    # since G257 (was +0x0 DIFF). Updated to the current merged tip (21fa17098e) known-correct answers.
+    ("BdsDxe", "CompareCsvTargetToBootLoader", "+0x0", "EXACT", None),
     ("BdsDxe", "ParseCsvAndAddBootOption", "+0x0", "DIFF", None),  # +0x0, not the dossier's -0x13
-    ("BdsDxe", "EmulateFallbackShim", "+0x0", "DIFF", None),       # +0x0 (G252), not chained
+    ("BdsDxe", "EmulateFallbackShim", "+0x0", "EXACT", None),      # byte-exact (G257), not chained
     ("QemuFwCfgAcpiPlatform", "InstallQemuFwCfgTables", "+0x2", "DIFF",
      lambda o: "bounded by next fn's own prologue, not chained" in o
                and re.search(r"next BlobCompare: 0x[0-9a-f]+ \(unique", o) is not None),
     ("QemuFwCfgAcpiPlatform", "ApplyPcdWindowOverrides", "+0x0", "DIFF", None),
-    ("SecurityStubDxe", "PvUefiPkcs7GetSigners", "+0x0", "DIFF", None),  # 0x2ee both
+    ("SecurityStubDxe", "PvUefiPkcs7GetSigners", "+0xf", "DIFF", None),  # +0xf since G256 (size-query path; was +0x0)
     ("SecurityStubDxe", "IsCertHashFoundInDbx", "+0x4", "DIFF", None),
-    ("TdxDxe", "TdxDxeEntryPoint", "+0x2", "DIFF", None),
+    ("TdxDxe", "TdxDxeEntryPoint", "+0x0", "DIFF", None),  # size-exact since G254 (was +0x2)
     # byte-identical / commutative-no-op reads EXACT (sim-based tools lied)
     ("BdsDxe", "OpenFile", "+0x0", "EXACT", None),
     # tiny/chained-neighbour stub resolves to a clean delta
@@ -80,6 +82,30 @@ FIXTURES = [
     # ABSENT (uncalled build fn resolving to this called image slot) before R0 removed it in G248.
     ("BdsDxe", "XenGetInfoHOB", "+0x0", "EXACT",
      lambda o: image_start(o) == 0x1793d and "called-ness agrees" in o),
+    # v3 feature 1 -- offset-table re-align: a lea to a 4-aligned self-relative jump table whose base is
+    # shifted by differing leading .rodata padding (built `00 cc`, image `00 cc cc cc`). The body is +0x0
+    # byte-exact; fncmp follows the table from the biased lea target, confirms the entries are the same
+    # table relocated (consistent delta == base shift), and reads EXACT with a NOTE. Was DIFF pre-v3.
+    ("BdsDxe", "HiiGetStringEx", "+0x0", "EXACT",
+     lambda o: "lea target shifted" in o and "offset table is the same table relocated" in o),
+    ("BdsDxe", "BmGetControllerName", "+0x0", "EXACT", lambda o: "lea target shifted" in o),
+    ("QemuFwCfgAcpiPlatform", "InstallCloudHvTablesTdx", "+0x0", "EXACT", lambda o: "lea target shifted" in o),
+    # v3 bounding-artifact fixes:
+    # JumpToKernel -- a byte-identical LoadLinuxLib asm stub whose next fn (FallbackEmulationEnabled)
+    # resolves PAST its own successor (StrCaseCmp): non-monotonic next -> unreliable end bound. Must be
+    # UNRESOLVED, never a false -0x76 delta.
+    ("BdsDxe", "JumpToKernel", None, "UNRESOLVED",
+     lambda o: "non-monotonic" in o and "next-fn mis-resolved" in o),
+    # PvUefiX509GetTbsCert -- next fn (PvUefiRequestInPlace) resolves +0x20 late (tiny-twin prologue),
+    # overspilling the window past X509's terminal ret. The body matches built exactly, so v3 trims the
+    # trailing next-fn instructions and reads EXACT (+0x0) with an overspill NOTE. Was a false -0x20.
+    ("SecurityStubDxe", "PvUefiX509GetTbsCert", "+0x0", "EXACT",
+     lambda o: "overspill" in o and "terminal ret" in o),
+    # v3 feature 2 -- position-between-neighbours: a crypt twin whose prologue matches 2 image sites
+    # (ambiguous, no unique caller) resolves by lying strictly between its two independently-resolved
+    # map neighbours. Was UNRESOLVED pre-v3. (Runs where BOTH neighbours are ambiguous stay UNRESOLVED.)
+    ("SecurityStubDxe", "SHA384_Init", "+0x0", "EXACT",
+     lambda o: "position between resolved neighbours" in o),
 ]
 # NOTE on the PvUefiQuery-absent trap: at 60467f5335 R0 (G248) has removed PvUefiQueryFallbackEmulation
 # from our build, so build and image agree (both only have XenGetInfoHOB) and the absent case is no

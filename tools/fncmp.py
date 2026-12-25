@@ -269,6 +269,45 @@ def resolve_start(bpe, tpe, binsns, tbase, tva, ttext, bidx):
     return None, f"prologue matches {prev_hits} image sites even at {prev_k} insns (ambiguous)"
 
 
+def prologue_hits(bpe, tpe, binsns, tbase, tva, ttext, bidx):
+    """Image addresses matching FN's masked prologue at the LONGEST prologue length that still had >=1
+    hit (the tightest candidate set; 1 element if unique). Used by resolve_between to pick the candidate
+    that falls between two independently-resolved neighbours when the prologue alone is ambiguous."""
+    best = []
+    for k in range(PROLOGUE_INSNS, min(len(binsns) - bidx, 64) + 1, 2):
+        needle = masked_prologue(bpe, binsns, bidx, k)
+        if len(needle) < 8:
+            continue
+        fields = prologue_fields(bpe, binsns, bidx, k)
+        hits = masked_find(ttext, needle, fields)
+        if len(hits) == 0:
+            break
+        best = [tbase + tva + h for h in hits]
+        if len(hits) == 1:
+            break
+    return best
+
+
+def resolve_between(ctx, bi):
+    """Position anchor: when FN's prologue is ambiguous and no caller resolves it, but its map
+    neighbours DO resolve independently (prologue/caller, never themselves via between), FN's image
+    start is the UNIQUE ambiguous-prologue candidate lying strictly between them. Map order == image
+    order (~100% agreement), so exactly one candidate in (prev_img, next_img) is FN. Refuses if zero or
+    >1 candidates fall in the window (never guesses)."""
+    fns = ctx["fns"]
+    prv = resolve_entry(ctx, bi - 1, use_between=False)[0] if bi > 0 else None
+    nxt = resolve_entry(ctx, bi + 1, use_between=False)[0] if bi + 1 < len(fns) else None
+    if prv is None or nxt is None or not (prv < nxt):
+        return None, "neighbours not both independently resolved"
+    A_blt = fns[bi][0]
+    cands = prologue_hits(ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tbase"], ctx["tva"], ctx["ttext"],
+                          ctx["bpos"][A_blt])
+    inwin = [c for c in cands if prv < c < nxt]
+    if len(inwin) == 1:
+        return inwin[0], f"position between resolved neighbours 0x{prv:x} and 0x{nxt:x}"
+    return None, f"{len(inwin)} of {len(cands)} prologue candidates in ({prv:#x},{nxt:#x})"
+
+
 def resolve_via_caller(A_blt, bpe, tpe, binsns, tinsns, fns, bpos):
     """Call-target anchor (lane1's XenDetected->0x1793d method): when the prologue is ambiguous (a
     function that diverges early), resolve the image start from a CALLER whose own prologue IS unique.
@@ -348,19 +387,22 @@ def load_module(mod, snap):
                 tbase=tbase, tva=tva, ttext=ttext, bpos=bpos, idx={n: i for i, (a, s, n) in enumerate(fns)})
 
 
-def resolve_entry(ctx, i):
+def resolve_entry(ctx, i, use_between=True):
     """(image addr|None, note) for the i-th map function (ADDRESS-indexed, so a duplicated symbol name
-    cannot pick the wrong instance), by unique prologue else call-target anchor. No chaining. Cached by
-    the function's built address (unique)."""
+    cannot pick the wrong instance), by unique prologue, else call-target anchor, else (use_between)
+    position between two independently-resolved neighbours. No chaining. Cached by (built address,
+    use_between). The use_between=False path is what resolve_between uses for neighbours, so a
+    between-resolution never rests on another between-resolution (no recursion)."""
     if i is None or i < 0 or i >= len(ctx["fns"]):
         return None, "no such entry"
     A_blt = ctx["fns"][i][0]
     cache = ctx.setdefault("_cache", {})
-    if A_blt in cache:
-        return cache[A_blt]
+    key = (A_blt, use_between)
+    if key in cache:
+        return cache[key]
     if A_blt not in ctx["bpos"]:
-        cache[A_blt] = (None, "not in disasm")
-        return cache[A_blt]
+        cache[key] = (None, "not in disasm")
+        return cache[key]
     a, note = resolve_start(ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tbase"], ctx["tva"], ctx["ttext"],
                             ctx["bpos"][A_blt])
     if a is None:
@@ -368,8 +410,12 @@ def resolve_entry(ctx, i):
                                     ctx["fns"], ctx["bpos"])
         if a2 is not None:
             a, note = a2, n2
-    cache[A_blt] = (a, note)
-    return cache[A_blt]
+    if a is None and use_between:
+        a3, n3 = resolve_between(ctx, i)
+        if a3 is not None:
+            a, note = a3, n3
+    cache[key] = (a, note)
+    return cache[key]
 
 
 def resolve_named(ctx, name):
@@ -427,6 +473,17 @@ def compare_entry(ctx, bi):
         r["status"] = "UNRESOLVED"
         r["note"] = f"prev resolves to 0x{prv_img:x} >= this 0x{A_img:x} (non-monotonic; suspect prologue match)"
         return r
+    # next-fn reliability (v3): if the NEXT function's own resolution is non-monotonic with the fn after
+    # it (nxt_img >= resolve(bi+2)), the next fn mis-resolved -- a tiny twin prologue cross-matched -- so
+    # its start is an unreliable END bound for FN. Refuse rather than report a bogus delta (e.g.
+    # JumpToKernel, bounded by FallbackEmulationEnabled which resolves past its own successor StrCaseCmp).
+    if bi + 2 < len(ctx["fns"]):
+        nxt2_img, _ = resolve_entry(ctx, bi + 2)
+        if nxt2_img is not None and nxt_img >= nxt2_img:
+            r["status"] = "UNRESOLVED"
+            r["note"] = (f"next fn {nxt} resolved 0x{nxt_img:x} >= its own successor 0x{nxt2_img:x} "
+                         "(non-monotonic; next-fn mis-resolved, unreliable end bound)")
+            return r
     # implausible window: a function's image size is ~ its built size; if the next-fn prologue matched
     # a far site the window balloons. Refuse rather than report a nonsense delta.
     L_img_chk = nxt_img - A_img
@@ -442,6 +499,17 @@ def compare_entry(ctx, bi):
     # inter-function alignment padding, which is not part of the function's code)
     bseg = trim_pad(bseg)
     tseg = trim_pad(tseg)
+    # next-fn OVERSPILL guard (v3): when the image window runs past FN because its next fn resolved too
+    # late (a tiny twin cross-match), the extra image instructions sit AFTER FN's terminal ret. If every
+    # built instruction matches the image prefix (relocated) and FN's last built insn is a ret, the
+    # trailing image-only instructions belong to the next function -> trim them; FN's real image size is
+    # built's (e.g. PvUefiX509GetTbsCert, whose next PvUefiRequestInPlace resolves +0x20 late).
+    if len(tseg) > len(bseg) and bseg and bseg[-1][4] in ("ret", "retq"):
+        prov_L_img = tseg[len(bseg) - 1][0] + tseg[len(bseg) - 1][1] - A_img
+        if _prefix_exact(bseg, tseg[:len(bseg)], ctx, A_blt, A_img, L_blt, prov_L_img):
+            r.setdefault("notes", []).append(
+                (len(bseg), bseg[-1], f"next-fn-overspill:{len(tseg) - len(bseg)}:{nxt}:0x{nxt_img:x}"))
+            tseg = tseg[:len(bseg)]
     L_blt = (bseg[-1][0] + bseg[-1][1] - A_blt) if bseg else 0
     L_img = (tseg[-1][0] + tseg[-1][1] - A_img) if tseg else 0
     r["L_blt"], r["L_img"], r["delta"] = L_blt, L_img, L_blt - L_img
@@ -462,6 +530,8 @@ def compare_entry(ctx, bi):
         ok, why = relocated_equal(bx, tx, bb, tb, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tinsns"],
                                   A_blt, A_img, L_blt, L_img, ctx["fns"], ctx["bpos"])
         if ok:
+            if why.startswith("offset-table-rebased"):
+                r.setdefault("notes", []).append((k, bx, why))
             continue
         exact = False
         r["detail"].append((k, bx, tx, why))
@@ -507,6 +577,17 @@ def main():
     delta = r["delta"]
     print(f"image: 0x{r['A_img']:x} size 0x{r['L_img']:x} (bounded by next fn's own prologue, not chained)")
     print(f"OWN-SIZE DELTA: {'+' if delta>=0 else '-'}0x{abs(delta):x}  (built {r['L_blt']} - image {r['L_img']})")
+    for (k, bx, why) in r.get("notes", []):
+        if why.startswith("offset-table-rebased"):
+            d = why.split(":", 1)[1]
+            print(f"  NOTE @insn {k} (0x{bx[0]:x} {bx[3]}): lea target shifted by {d} (leading .rodata "
+                  "padding differs); the referenced 4-aligned offset table is the same table relocated "
+                  "-- a layout residual, not a code difference")
+        elif why.startswith("next-fn-overspill"):
+            _, n_extra, nxt_nm, nxt_a = why.split(":")
+            print(f"  NOTE: trimmed {n_extra} trailing image instruction(s) after FN's terminal ret at "
+                  f"0x{bx[0]:x} -- they belong to the next function {nxt_nm} (its prologue resolved late "
+                  f"to {nxt_a}, overspilling the window); FN's body matched built exactly")
     if r["status"] == "EXACT":
         print("VERDICT: EXACT (relocated byte-for-byte; own-size 0, every instruction identical or a "
               "normalised rip/call reference to a corresponding target)")
@@ -522,6 +603,24 @@ def main():
         bs = f"0x{bx[0]:x} {bx[3]}" if bx else "<none>"
         ts = f"0x{tx[0]:x} {tx[3]}" if tx else "<none>"
         print(f"  [{k:4}] {why:14} | B {bs:40} | I {ts}")
+
+
+def _prefix_exact(bseg, tseg, ctx, A_blt, A_img, L_blt, L_img):
+    """True if every (built, image) instruction pair in the prefix is byte-equal or a relocated match.
+    Used by the next-fn overspill guard to confirm built fully matches the image prefix before trimming
+    the trailing (next-function) instructions."""
+    if len(bseg) != len(tseg):
+        return False
+    for bx, tx in zip(bseg, tseg):
+        bb = insn_bytes(ctx["bpe"], bx[0], bx[1])
+        tb = insn_bytes(ctx["tpe"], tx[0], tx[1])
+        if bb == tb:
+            continue
+        ok, _ = relocated_equal(bx, tx, bb, tb, ctx["bpe"], ctx["tpe"], ctx["binsns"], ctx["tinsns"],
+                                A_blt, A_img, L_blt, L_img, ctx["fns"], ctx["bpos"])
+        if not ok:
+            return False
+    return True
 
 
 def relocated_equal(bx, tx, bb, tb, bpe, tpe, binsns, tinsns, A_blt, A_img, L_blt, L_img, fns, bpos):
@@ -558,6 +657,11 @@ def relocated_equal(bx, tx, bb, tb, bpe, tpe, binsns, tinsns, A_blt, A_img, L_bl
     else:  # rip data reference: targets correspond if the referenced data is the same global
         if data_corresponds(bpe, tpe, bt, tt, bx[3]):
             return True, ""
+        # v3: a lea to a self-relative offset table whose base is padding-shifted (built `00 cc`,
+        # image `00 cc cc cc`) -- same table relocated, a .rodata layout residual, not a code diff.
+        if bx[3].split()[0].startswith("lea") and offset_table_rebased(bpe, tpe, bt, tt) is not None:
+            d = tt - bt
+            return True, f"offset-table-rebased:{'+' if d >= 0 else '-'}0x{abs(d):x}"
         return False, "data-target"
 
 
@@ -651,6 +755,72 @@ def _bytes_corresponds(bpe, tpe, bo, to, n):
         if bv != tv:
             deltas.add((bv - tv) & 0xFFFFFFFF)
     return len(deltas) == 1
+
+
+OFFSET_TABLE_MIN = 2            # min entries before an offset-table rebase is trusted (v3)
+
+
+def _s32(w):
+    return w - 0x100000000 if w & 0x80000000 else w
+
+
+def _table_base(pe, addr, window=8):
+    """The 4-aligned start of the offset table a `lea` points AT or just before: the first 4-aligned
+    address in [addr, addr+window] whose words begin a run of >= OFFSET_TABLE_MIN plausible self-relative
+    .text offsets. This steps past any leading datum (e.g. an L"\\n" the lea also names) and the 0x00/0xcc
+    padding (built `00 cc`, image `00 cc cc cc`) without skip-heuristics. None if none qualifies."""
+    a = (addr + 3) & ~3
+    while a <= addr + window:
+        if len(_read_offset_entries(pe, a, maxn=OFFSET_TABLE_MIN)) >= OFFSET_TABLE_MIN:
+            return a
+        a += 4
+    return None
+
+
+def _read_offset_entries(pe, base, maxn=256):
+    """4-byte LE words read from `base` while each is a plausible self-relative .text offset
+    (base + signed(word) lands in the module). Bounds the table extent; the consistent-delta check in
+    offset_table_rebased is what actually proves correspondence."""
+    import struct
+    lo, hi = module_span(pe)
+    out = []
+    a = base
+    for _ in range(maxn):
+        oo = ga.file_off(pe, a)
+        if oo is None or oo + 4 > len(pe):
+            break
+        w = struct.unpack_from("<I", pe, oo)[0]
+        tgt = (base + _s32(w)) & 0xFFFFFFFFFFFFFFFF
+        if not (lo <= tgt < hi):
+            break
+        out.append(w)
+        a += 4
+    return out
+
+
+def offset_table_rebased(bpe, tpe, bt, tt):
+    """A `lea` whose target is a 4-aligned self-relative OFFSET TABLE preceded by leading padding of
+    DIFFERENT length on each side (built `00 cc`, image `00 cc cc cc`): the table BASE sits at a
+    different sub-alignment, so the lea displacement differs and the raw window is misaligned, but the
+    table CONTENT is the same table relocated. Returns the base shift (image_base - built_base, as a
+    masked u32) when both sides are such a table with >= OFFSET_TABLE_MIN entries, equal count, and
+    EVERY entry differs by exactly that shift; else None.
+
+    Tight by construction: for a `.long label - table_base` table whose code is byte-exact at the same
+    RVA, entry_built - entry_image == table_base_image - table_base_built, so the single permitted
+    per-entry delta is the base shift computed INDEPENDENTLY from the padding skip -- a coincidental or
+    genuinely-different table cannot satisfy it (the entries are not fitted to a free delta)."""
+    bb, tb = _table_base(bpe, bt), _table_base(tpe, tt)
+    if bb is None or tb is None:
+        return None
+    shift = (tb - bb) & 0xFFFFFFFF
+    be, te = _read_offset_entries(bpe, bb), _read_offset_entries(tpe, tb)
+    if len(be) < OFFSET_TABLE_MIN or len(be) != len(te):
+        return None
+    for b, t in zip(be, te):
+        if ((b - t) & 0xFFFFFFFF) != shift:
+            return None
+    return shift
 
 
 def fn_name_at(fns, addr):
