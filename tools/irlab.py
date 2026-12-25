@@ -364,6 +364,8 @@ def cmd_passes(a):
 
 def main():
     ap = argparse.ArgumentParser(prog="irlab", description="IR lab: emit optimised IR, codegen it faithfully, dump MIR.")
+    ap.add_argument("--root", help="workspace root (default: walk up from the cwd); overrides the script "
+                                   "location so running another lane's irlab compiles THIS tree, not theirs")
     sub = ap.add_subparsers(dest="cmd", required=True)
     e = sub.add_parser("emit"); e.add_argument("module"); e.add_argument("function")
     e.add_argument("--out"); e.add_argument("--recapture", action="store_true"); e.set_defaults(handler=cmd_emit)
@@ -383,6 +385,9 @@ def main():
     n.set_defaults(handler=cmd_name)
     p = sub.add_parser("passes"); p.set_defaults(handler=cmd_passes)
     a = ap.parse_args()
+    if getattr(a, "root", None):
+        V.set_root(a.root)          # irlab compiles via V.ROOT, so override there
+    V.tree_banner()                 # print the tree (path + edk2 HEAD) every run, for provenance
     a.handler(a)
 
 

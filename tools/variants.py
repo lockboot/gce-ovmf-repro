@@ -84,7 +84,53 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+
+
+def _resolve_root(start=None):
+    """Workspace root (the dir containing edk2/, tools/variants.py and Makefile) resolved from the
+    CURRENT working directory, NOT this script's location -- so running another lane's copy of a tool
+    does not silently compile THAT lane's tree (the lane6-ran-lane5 bug). Precedence: $VARIANTS_ROOT,
+    then the first workspace found walking up from the cwd, then (last resort) the script's parent."""
+    env = os.environ.get("VARIANTS_ROOT")
+    if env:
+        return os.path.abspath(env)
+    d = os.path.abspath(start or os.getcwd())
+    while True:
+        if (os.path.isdir(os.path.join(d, "edk2")) and
+                os.path.exists(os.path.join(d, "tools", "variants.py")) and
+                os.path.exists(os.path.join(d, "Makefile"))):
+            return d
+        nd = os.path.dirname(d)
+        if nd == d:
+            return os.path.dirname(HERE)
+        d = nd
+
+
+ROOT = _resolve_root()
+
+
+def edk2_head(root=None):
+    """Short edk2 HEAD SHA of the workspace's edk2 tree (printed in every report for provenance)."""
+    try:
+        r = subprocess.run(["git", "-C", os.path.join(root or ROOT, "edk2"), "rev-parse", "--short", "HEAD"],
+                           capture_output=True, text=True)
+        return r.stdout.strip() or "?"
+    except Exception:
+        return "?"
+
+
+def set_root(path):
+    """Override ROOT (for --root). Callers reference the module global, so this takes effect for all
+    subsequent work."""
+    global ROOT
+    os.environ["VARIANTS_ROOT"] = os.path.abspath(path)
+    ROOT = _resolve_root()
+
+
+def tree_banner(where=sys.stderr):
+    print(f"[tree] ROOT={ROOT}  edk2 HEAD={edk2_head()}", file=where)
+
+
 SNAP = "clang-llvmorg-24-init-211-g4584a648-1"
 IMAGE = "goog-edk2:build"
 TARGET_FD = "images/gce-ovmf-tdx-624ac419.fd"
@@ -393,7 +439,8 @@ def capture(mod, func, snap, target_range=None):
         target_range = estimate_target_range(mod, func, snap)
     meta = {"module": mod, "function": func, "snap": snap, "argv": argv, "src": src, "obj": obj,
             "debug_dir": dbg, "built_vma": vma, "built_size": size,
-            "target_range": list(target_range) if target_range else None}
+            "target_range": list(target_range) if target_range else None,
+            "root": ROOT, "edk2_head": edk2_head()}   # provenance: the tree this snapshot was built from
     json.dump(meta, open(os.path.join(cdir, "cmd.json"), "w"), indent=1)
     live = open(host(src)).read()
     print(f"[capture] {mod}.{func}: {os.path.relpath(host(src), ROOT)} -> {os.path.basename(obj)}; "
@@ -409,6 +456,14 @@ def load_ctx(mod, func, snap, target_range, recapture):
     if recapture or not os.path.exists(path):
         capture(mod, func, snap, target_range)
     meta = json.load(open(path))
+    rec = meta.get("root")
+    if rec and os.path.realpath(rec) != os.path.realpath(ROOT):
+        raise SystemExit(
+            f"[load_ctx] REFUSING: ctx {cdir} was captured in a DIFFERENT tree\n"
+            f"  captured root: {rec}\n  current  root: {ROOT}\n"
+            f"You are likely running one workspace's tool against another's snapshot (the quiet "
+            f"wrong-tree measurement). Run from the intended workspace (or pass --root), or --recapture "
+            f"here to rebuild the snapshot from this tree.")
     if target_range:
         meta["target_range"] = list(target_range)
         json.dump(meta, open(path, "w"), indent=1)
@@ -751,6 +806,8 @@ def main():
         p.add_argument("module")
         p.add_argument("function")
         p.add_argument("--snap", default=SNAP)
+        p.add_argument("--root", help="workspace root (default: found by walking up from the cwd); "
+                                      "overrides $VARIANTS_ROOT and the script location")
         if c == "run":
             p.add_argument("variants")
             p.add_argument("--run")
@@ -765,6 +822,9 @@ def main():
             p.add_argument("--loose", action="store_true")
             p.add_argument("--no-probes", action="store_true")
     a = ap.parse_args()
+    if getattr(a, "root", None):
+        set_root(a.root)
+    tree_banner()
     os.chdir(ROOT)
     if a.cmd == "capture":
         capture(a.module, a.function, a.snap, a.target_range)
