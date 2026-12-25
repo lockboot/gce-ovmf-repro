@@ -862,6 +862,36 @@ def mut_cpupause(fn):
             yield (f"loop.{call.split()[0].lower()}.{m.start()}", m.group(0), ins)
 
 
+# (ours) user-directed source-codegen-steering ops (lane5-validated, folded by lane3). See
+# [[source-only-codegen-steering]]: steer regalloc/scheduling from source, not compiler flags.
+_ASMPIN_KW = {"if", "while", "for", "return", "sizeof", "switch", "do", "else", "case"}
+
+
+def _cand_vars(fn):
+    """Locals that are assigned / incremented -- candidates whose allocation we may want to pin."""
+    out = set(re.findall(r"\b([A-Za-z_]\w*)\s*(?:\+\+|--|\+=|-=|=[^=])", fn))
+    return {c for c in out if c not in _ASMPIN_KW}
+
+
+def mut_emptyasm_reg(fn):
+    """(ours) Pin a local in a register via `__asm__ ("" : "+r" (VAR));` APPENDED same-line to a
+    statement that mentions VAR (line-neutral; emits no instruction). Stops clang's LSR rewriting an
+    induction var into a pointer, or regalloc from dropping a value. Validated byte-exact on Tcg2Pei
+    BuildNonHostInfo (Reserved zero-fill index), G187 (lane5)."""
+    lines = fn.split("\n")
+    for var in sorted(_cand_vars(fn)):
+        pin = ' __asm__ ("" : "+r" (%s));' % var
+        for i, ln in enumerate(lines):
+            s = ln.rstrip()
+            if not s.endswith(";") or "__asm__" in s:
+                continue
+            if re.search(r"\b" + re.escape(var) + r"\b", s) is None:
+                continue
+            if s.count("(") != s.count(")") or s.count("[") != s.count("]"):
+                continue  # balance guard
+            yield ("asmpin.%s.L%d" % (var, i), "\n".join(lines[:i] + [s + pin] + lines[i + 1:]), None)
+
+
 # Line-neutral operators (safe for the default beam) and the non-line-neutral ones (reached only under
 # --allow-line-shift; the driver's line_neutral(ORIGINAL_base_fn, variant) gate drops them otherwise).
 # Each label carries a category prefix for provenance/weighting: type. ptype. castparam. declswap.
@@ -879,6 +909,7 @@ LINE_NEUTRAL_OPS = [
     _op_from_whole(mut_castparam, safe=False),
     _op_from_whole(mut_commute), _op_from_whole(mut_stmtswap), _op_from_whole(mut_debugargs),
     _op_from_whole(mut_pointerwalk),
+    _op_from_whole(mut_emptyasm_reg),   # (ours) asm register-pin; lane5-validated G187
     mut_earlyreturn,          # already yields (label, text)
     # mut_funclinkage is intentionally NOT in the beam: toggling the MEASURED function's own linkage
     # only changes its symbol/emission-ORDER (a full-build .text effect varbeam cannot see), not its
