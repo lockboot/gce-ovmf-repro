@@ -132,10 +132,14 @@ def score_dir(mod, func, d, runname, snap, tr):
 
 
 def rank_key(r):
-    """Size objective (lane1): bytes-exact first, then exact SIZE (|dsize|==0 stops the cascade),
-    then d-ins, then the masked insn/imm/similarity tie-breaks. dsize unknown sorts last."""
+    """Rank (lane1): bytes-exact first, then SIZE-EXACT as a BOOLEAN (dsize==0 stops the cascade), then
+    SIMILARITY, then d-ins and the masked insn/imm tie-breaks, with |dsize| magnitude only as a final
+    tie-break. Ranking |dsize| magnitude before sim used to pick a worse-sim variant for a few bytes of
+    size (e.g. Dir.rbp |dsize|5/sim0.706 over Remaining.rbx |dsize|7/sim0.824); sim now decides among
+    non-size-exact variants. dsize unknown sorts last."""
     dsize = abs(r["dsize"]) if r.get("dsize") is not None else 1 << 30
-    return (not r["bytes"], dsize, r["dins"], not r["insn"], not r["imm"], -r["sim"])
+    size_exact = r.get("dsize") == 0
+    return (not r["bytes"], not size_exact, -r["sim"], r["dins"], not r["insn"], not r["imm"], dsize)
 
 
 def is_size_exact(r):
