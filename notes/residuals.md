@@ -31,7 +31,7 @@ of the `.text` tail from that cluster, not independent defects.
 | BdsDxe | EmulateFallbackShim | 0.790 | ~0 | slot-exact; residual is which saved register holds the `BootInfo` struct base |
 | BdsDxe | ReadFileToNewBuffer | 0.795 | −0x4 | small saved-register/slot choice around the read-size-then-read pattern |
 | BdsDxe | ParseCsvAndAddBootOption | 0.883 | −0x13 | the success-path `Status = EFI_SUCCESS` store is reconstructed but held; remainder is register choice |
-| QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | 0.564 | +0x3e | the fw_cfg command loop keeps the current command pointer in a saved register + spill; ours spills only |
+| QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | 0.564 | +0x3e | content identical; two by-address locals sit 8 bytes higher in the image frame, and a ~0x1ca DEBUG_ERROR/jump-table block cluster is placed early in the image, late in ours (lane6 dossier, lane4 review 2026-12-25) |
 | QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | 0.873 | ~0 | the MMIO-window accumulators land in different saved registers (symmetric, no liveness anchor) |
 | SecurityStubDxe | PvUefiPkcs7GetSigners | 0.722 | ~0 (size-exact) | image keeps `CertStack` (3rd arg, verified by lane5 dossier + lane6 review 2026-12-25; earlier entries said `TrustedCert`) in a saved register for the whole body; ours spills it |
 | SecurityStubDxe | IsCertHashFoundInDbx | 0.788 | +0x4 | image holds `EFI_ABORTED` in a saved register across the first call; ours recomputes it (one extra insn) |
@@ -93,11 +93,13 @@ work/lane2/bdsdxe-cluster-held.patch.
   call / jump-table / constant census is clean: both command-table switches have identical bounds (5 and
   4 cases), the 7 per-command indirect callbacks match in offset and order, and the struct-field accesses,
   direct-call, immediate-compare and constant counts all match — no missing case, check, call or use. The
-  difference is that the image keeps the current command pointer in a saved register (plus a spill slot)
-  and re-reads it from the spill many times; ours keeps only the spill slot and fans the pointer out to
-  scratch registers. Tried: size beams, `__builtin_expect`, register pins — all no-op or worse. Open: no
-  behaviour-neutral source form found yet; a saved-register pin on the command pointer is the only handle
-  and regresses. Host-input command handling verified complete (security parity recorded).
+  earlier "command pointer in a saved register + spill" finding no longer reproduces on this tip (both
+  sides move rcx->rbp and spill it once; retired 2026-12-25). Verified facts now (lane6 dossier, lane4
+  review): F1, the two by-address locals handed to the first fw_cfg call sit at 0xc8/0xa8(%rsp) in the image vs
+  0xc0/0xa0 in ours (frame 0x168 both), earliest content divergence 0x68a0; F2, a ~0x1ca-byte DEBUG_ERROR +
+  jump-table cluster placed early in the image and late in ours (net +0x3e). F1->F2 causality is a hypothesis.
+  Open: escaped-local slot order follows address-take order, so the candidates are the order in which those
+  locals' addresses are taken, or an extra/missing 8-byte local below them.
 
 - **ApplyPcdWindowOverrides** (0.873 after G242, slot-exact). The MMIO32 / MMIO64 / IO / bus accumulators land in
   different saved registers than the image; they are symmetric values with no long-liveness anchor, so any
@@ -131,14 +133,20 @@ work/lane2/bdsdxe-cluster-held.patch.
   should be re-run against `CertStack`. The image also spills CertStack to 0x38(%rsp), but late (0x72ee)
   after holding it in r15; ours spills at entry and holds the live copy in rsi.
 
-- **IsCertHashFoundInDbx** (0.788, +0x4). The image holds `EFI_ABORTED` in a saved register across the
-  first hash-compare call; ours keeps it in scratch and recomputes it, which is the one extra instruction
-  (+4 bytes, and it displaces the rest of the module). Logic is stock upstream. Tried: register pins on
-  the hash-algorithm value and on the status (both regress — they fight the whole-function permutation
-  rather than aligning it); a shared single-cleanup `Abort:` label form (same +4 size but +77 module
-  bytes, worse — reverted). Open: no behaviour-neutral source form found yet; the next candidate is the
-  hoist-break technique (a block-scoped pin that un-hoists the `EFI_ABORTED` constant to where the image
-  materialises it), the same shape that landed on TdxDxeEntryPoint's X2APIC selector.
+- **IsCertHashFoundInDbx** (0.788, +0x4). Verified facts (lane4 dossier, lane5 review, 2026-12-25): F1, the
+  image places the FreePool(HashCtx) + EFI_ABORTED cleanup (reached only by the HashInit/Update/Final failure
+  trio) as a cold block after retq, so the success path falls through; ours keeps it inline and needs one extra
+  jmp (the +4). F2, the image keeps EFI_ABORTED in scratch rax and rematerialises it at that exit; ours holds it
+  in callee-saved r14 across X509GetTBSCert. (An earlier entry here had the two sides swapped.) Governing
+  fact: every other function in the DxeImageVerificationLib object, including the GCE-modified
+  IsForbiddenByDbx and IsSignatureFoundInDatabase, is byte-exact, and IsCert is standalone (external, not
+  inlined, stock prototype). So the image's IsCert source differs from ours, although ours equals
+  edk2-stable202302. Ruled out (lane5 ledger): upstream revisions (c230c002ac built, no-op; no post-CVE
+  revision differs in codegen), branch-probability hints (no-op), exit/label restructurings (dedicated
+  abort label, shared Abort: label; both reduce to the same IR), constant pins (move size, wrong direction).
+  Open: a source variant with the same call and constant census (10 direct, 4 indirect, 2 EFI_ABORTED movabs)
+  but a different control structure. Candidates not yet built: a found-flag that replaces the Status writes,
+  and moving the HashCtx allocation relative to the cert-length checks. Held at +4 while those are queued.
 
 - **Tcg2MeasureGptTable** (0.731, +0x7). The measurement path is reconstructed (measure the GPT to the CC
   log, and, when the PCD is set, also to the TPM) and committed. (Correction, lane6 dossier 2026-12-25: there is no liveness pin in
