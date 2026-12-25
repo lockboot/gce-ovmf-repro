@@ -228,10 +228,57 @@ def _canonical_source(base_c):
     return ast_util.to_c(ast_util.parse_c(preprocess(base_c)))
 
 
-def cmd_setup(mod, fn, snap):
+# Faithful reshuffle operators: source variants a human might plausibly have written (statement/decl
+# reordering, commutative-operand swap, branch reversal, a->b vs (*a).b, brace/formatting). These map
+# to real source-level choices, so a byte improvement under them is a candidate RECONSTRUCTION.
+_FAITHFUL_WEIGHTS = {
+    "perm_reorder_stmts": 20,       # reorder independent statements (the common residual lever)
+    "perm_commutative": 20,         # a+b <-> b+a operand order (e.g. ParseCsv's increment swap class)
+    "perm_reorder_decls": 10,       # declaration order
+    "perm_reverse_cond": 8,         # swap if/else branches with negated condition
+    "perm_struct_ref": 5,           # a->b <-> (*a).b (both appear in real EDK2 source)
+    "perm_compound_assignment": 5,  # x += 1 <-> x = x + 1
+    "perm_ins_block": 3,            # add/remove braces (no codegen effect)
+    "perm_sameline": 3,             # formatting only
+}
+
+
+def _base_operators():
+    """All operator names in decomp-permuter's [base] weight profile (so we can zero every one not in
+    the faithful keep-set -- merge_randomization_weights only honours keys present in the defaults)."""
+    import re as _re
+    txt = open(os.path.join(VENDOR, "default_weights.toml")).read()
+    m = _re.search(r"(?ms)^\[base\]\s*(.*?)(?=^\[|\Z)", txt)
+    body = m.group(1) if m else txt
+    return sorted(set(_re.findall(r"(?m)^(perm_[a-z_]+)\s*=", body)))
+
+
+def _weight_overrides(mode):
+    """mode 'faithful' (default): zero every base operator, then set the faithful keep-set. mode 'hack':
+    {} -> decomp-permuter's full defaults (ANY behaviour-preserving transform, incl. temp extraction /
+    redundant stores / volatile). --hack output is labelled (ours) like a pin and only lands at byte-
+    EXACT with the user's call (lane1)."""
+    if mode == "hack":
+        return {}
+    ov = {op: 0 for op in _base_operators()}
+    ov.update(_FAITHFUL_WEIGHTS)
+    return ov
+
+
+def _settings_toml(fn, mode):
+    lines = [f'func_name = "{fn}"', 'compiler_type = "base"']
+    ov = _weight_overrides(mode)
+    if ov:
+        lines.append("[weight_overrides]")
+        lines += [f"{k} = {v}" for k, v in sorted(ov.items())]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_setup(mod, fn, snap, mode="faithful"):
     """base.c = the fully-expanded, pycparser-sanitized TU (parser's view only). We never compile it;
     compile.sh splices only the permuted function BODY back into the real TU, so the real signature
-    (EFIAPI/attributes/IN-OUT) stays intact (lane1's body-only splice)."""
+    (EFIAPI/attributes/IN-OUT) stays intact (lane1's body-only splice). `mode` selects the operator
+    profile: 'faithful' (default) or 'hack'."""
     meta = V.load_ctx(mod, fn, snap, None, False)
     cdir = V.ctx_dir(mod, fn)
     wd = os.path.join(WORKROOT, f"{mod}.{fn}")
@@ -261,9 +308,9 @@ def cmd_setup(mod, fn, snap):
         "#!/usr/bin/env bash\n"
         f'exec python3 {os.path.join(HERE, "permute_fncmp.py")!r} compile {mod} {fn} "$1" "$3"\n')
     os.chmod(csh, 0o755)
-    open(os.path.join(wd, "settings.toml"), "w").write(f'func_name = "{fn}"\ncompiler_type = "base"\n')
+    open(os.path.join(wd, "settings.toml"), "w").write(_settings_toml(fn, mode))
     open(os.path.join(wd, "target.o"), "wb").write(b"")   # unused (FncmpScorer scores vs the image)
-    print(f"[permute-fncmp] work dir: {wd}")
+    print(f"[permute-fncmp] work dir: {wd} (weights: {mode})")
     return wd
 
 
@@ -395,7 +442,7 @@ class FncmpScorer:
 
 
 # ---- run: setup + monkeypatch + decomp-permuter main ----------------------------------------------
-def cmd_run(mod, fn, snap, jobs, seed, stop_on_zero):
+def cmd_run(mod, fn, snap, jobs, seed, stop_on_zero, mode="faithful"):
     # decomp-permuter needs toml/pycparser/Levenshtein (the workspace venv). Re-exec under the venv
     # python if they're not importable here. (compile.sh's `compile` subprocess uses the system python
     # + stdlib-only variants, so it does not need the venv.)
@@ -406,7 +453,7 @@ def cmd_run(mod, fn, snap, jobs, seed, stop_on_zero):
             and not os.environ.get("PFNC_REEXEC")):
         os.environ["PFNC_REEXEC"] = "1"
         os.execv(venv_py, [venv_py, os.path.abspath(sys.argv[0])] + sys.argv[1:])
-    wd = cmd_setup(mod, fn, snap)
+    wd = cmd_setup(mod, fn, snap, mode)
     os.environ["PFNC_MOD"] = mod
     os.environ["PFNC_FN"] = fn
     os.environ["PFNC_SNAP"] = snap
@@ -432,17 +479,24 @@ def main():
         p.add_argument("--snap", default=V.SNAP)
         if c == "compile":
             p.add_argument("in_c"); p.add_argument("out_o")
+        if c in ("run", "setup"):
+            p.add_argument("--hack", action="store_true",
+                           help="use decomp-permuter's full default operators (any behaviour-preserving "
+                                "transform, incl. temp extraction / redundant stores / volatile); output "
+                                "is (ours)-labelled and lands only at byte-EXACT with the user's call. "
+                                "Default is the faithful-reshuffle profile.")
         if c == "run":
             p.add_argument("-j", "--jobs", type=int, default=2)
             p.add_argument("--seed", default=None)
             p.add_argument("--stop-on-zero", action="store_true")
     a = ap.parse_args()
     if a.cmd == "setup":
-        cmd_setup(a.module, a.function, a.snap)
+        cmd_setup(a.module, a.function, a.snap, "hack" if a.hack else "faithful")
     elif a.cmd == "compile":
         cmd_compile(a.module, a.function, a.in_c, a.out_o, a.snap)
     else:
-        cmd_run(a.module, a.function, a.snap, a.jobs, a.seed, a.stop_on_zero)
+        cmd_run(a.module, a.function, a.snap, a.jobs, a.seed, a.stop_on_zero,
+                "hack" if a.hack else "faithful")
 
 
 if __name__ == "__main__":

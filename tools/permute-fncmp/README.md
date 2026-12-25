@@ -37,6 +37,19 @@ the ordinary `python3`. Running third-party fetched code is user-approved for th
 Nothing is a fix until the behaviour oracle, **cfgdiff**, a real `make build` + **fncmp**, and a hand
 faithfulness check all confirm it.
 
+## Operator profiles
+decomp-permuter's default randomizer applies ANY behaviour-preserving transform — including ones that
+reach byte-exactness only by writing code no human wrote (temp-variable extraction, redundant/idempotent
+stores, `volatile` barriers, type/cast randomization). Those pass the behaviour oracle but fail the hand
+faithfulness check, so by default we restrict the operator weights (`settings.toml [weight_overrides]`):
+- **faithful** (default): only source-natural reshuffles are enabled — `perm_reorder_stmts`,
+  `perm_commutative`, `perm_reorder_decls`, `perm_reverse_cond`, `perm_struct_ref`,
+  `perm_compound_assignment`, `perm_ins_block`, `perm_sameline`; every other base operator is zeroed.
+  A byte improvement here is a candidate *reconstruction*.
+- **`--hack`**: decomp-permuter's full defaults. Output is unfaithful-by-construction and is treated like
+  a pin — labelled `(ours)`, landed ONLY at byte-exact and only with the user's call, never by default.
+  Rationale: a byte-exact-but-unnatural *C* result still beats dropping to an asm body.
+
 ## Scope
 Reform-fixable, **pin-free** functions (ParseCsv, ReadFile, FindBootCsv, InstallQemu). decomp-permuter's
 randomizer generates source reforms (temp vars, reorderings, type/cast changes) — it does NOT generate
@@ -45,8 +58,8 @@ TODO for pinned functions: `_permuter_ignore_line`-style asm preservation instea
 
 ## Usage
 ```
-tools/permute-fncmp/permute_fncmp.py setup   <MODULE> <FN>       # build the work dir (out/permute/<M>.<F>)
-tools/permute-fncmp/permute_fncmp.py run     <MODULE> <FN> [-j N] [--seed S] [--stop-on-zero]
+tools/permute-fncmp/permute_fncmp.py setup   <MODULE> <FN> [--hack]   # build the work dir (out/permute/<M>.<F>)
+tools/permute-fncmp/permute_fncmp.py run     <MODULE> <FN> [-j N] [--seed S] [--stop-on-zero] [--hack]
 tools/permute-fncmp/permute_fncmp.py compile <MODULE> <FN> <in.c> <out.o>   # invoked by compile.sh
 ```
 Requires `make asmdiff MOD=<MODULE>` first (for the fncmp image bounds). Needs the current build (the
@@ -59,3 +72,6 @@ and raise `-j` only with a memory cap in place.
 
 ## Results so far
 - ParseCsvAndAddBootOption (2026-12-25): harness byte-faithful (an unmutated splice equals the real build); about 548 iterations at -j 1, score stayed at 30. The stock operators did not find the for-increment comma reorder, which varbeam's `mut_ivorder` did. Use varbeam for targeted reorders and decomp-permuter for broader statement/expression reshuffles.
+- ReadFileToNewBuffer (2026-12-25, from lane6's MIN-swap base, ctx recaptured against the rebuilt tree): base score **313** (≈31 positional divergences + `−0x3` size). Faithful profile, `-j 1`, ~500 iterations before being stopped: best **303** — and that −10 was only a `perm_sameline` reindent of a DebugPrint line (metric noise, not a real move). Under `--hack` (30 min, 3553 iters) the score fell to **181**, but every improvement was an unfaithful artifact (temp extractions, a redundant `*BufferSize = 0;`, function-pointer temps, `volatile` barriers) — all rejected at the faithfulness gate. Neither profile reached byte-exact, consistent with ghidradiff's read that the residual is register-allocation / scheduling only, which no faithful source edit reaches.
+
+Read: the harness, scoring and oracle are correct, but for the DIFF functions that remain the residuals are register/scheduling-level, so faithful reshuffles are unlikely to flip them. The lasting value is the tooling and the confirmation, not a landed permuter fix.
