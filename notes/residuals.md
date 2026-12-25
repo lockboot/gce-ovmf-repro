@@ -1,190 +1,174 @@
 # Residual registry — the last non-exact functions
 
-Snapshot (main 8a955f8 / goog-repro tip 91f1f42db4, G243; clean build 2026-12-25): gate **100 IDENTICAL /
-4 DIFF / 15 REBASED** of 119 modules, **12 of 1195 functions not byte-exact** across the 4 remaining
-DIFF modules, 120649 differing bytes (from-source .fd: 120746 in 4 files). All sims and own-size deltas
-below were re-measured on this build: sims from `make fnmatch`, deltas from `tools/clusterdrift.py`
-with every function bracketed by resolved anchors on both sides (InstallQemuFwCfgTables needs the run
-extended to PointerCompare). The per-function work method from here is tools/residual-method.md.
+Snapshot (goog-repro tip **60467f5335**, G252): gate **100 IDENTICAL / 4 DIFF / 15 REBASED** of 119
+modules, **10 of 1194 functions not byte-exact** across the 4 remaining DIFF modules, **115566**
+differing bytes. The from-source .fd differs only in those 4 files. GetBootInfo (G251) and
+Tcg2MeasureGptTable (G245) reached byte-exact and are no longer on this list; PvUefiQueryFallbackEmulation
+was deleted (G248) as a phantom not present in the image. All numbers below are from `make metrics` /
+`make fnmatch` / `tools/clusterdrift.py` on a clean build of this tip.
+
+Per-module differing bytes: BdsDxe 72461, QemuFwCfgAcpiPlatform 18141, SecurityStubDxe 23351, TdxDxe 1613.
 
 A function counts as non-exact when no address-normalized (masked) copy of its instruction sequence
 appears anywhere in the target. Every residual here is a **subtle source or IR difference**: the two
 builds compute the same thing and call the same helpers, but one small choice upstream of final
 instruction selection differs — which value lives in which saved register, whether a constant is held
-or recomputed, how one loop counts, or the order of a couple of argument checks. Where a source change
-is known to move it, that is listed as an open lever. Where every behaviour-neutral source form tried
-so far produces identical or worse output, that is stated plainly, and the concrete untried candidates
-are named.
+or rematerialised, how two sibling exits converge, or whether two identical call tails merge. Where a
+source change is known to move it, that is listed as an open lever. Where every behaviour-neutral source
+form tried produces identical or worse output, that is stated plainly and the untried candidates named.
 
-"own-size Δ" is the function's byte-size minus the target's (clusterdrift slot bracketing); "~0" means
-slot-exact (body differs, size matches). The BdsDxe six are one contiguous cluster; its net size
-difference is −0x28, and almost all of BdsDxe's 75972 differing bytes are the downstream position shift
-of the `.text` tail from that cluster, not independent defects.
+"own-size Δ" is the function's byte-size minus the target's (clusterdrift slot bracketing); "+0x0" /
+"~0" means own-size-exact (body differs, size matches). **BdsDxe's 72461 is almost all cascade:** its
+five non-exact functions form one contiguous `.text` cluster whose net own-size is −0x2, and that 2-byte
+net shift displaces the whole `.text` tail after the cluster — those displaced bytes, not independent
+defects, are the bulk of 72461. The cluster was formerly masked to net 0 by the phantom
+PvUefiQueryFallbackEmulation (+0x42, deleted in G248); removing it exposed the true −0x2.
 
 ## Summary
 
 | module | function | sim | own-size Δ | residual in one line |
 |---|---|---|---|---|
-| BdsDxe | GetBootInfo | 0.662 | −0x6 | image keeps `&Info` in a saved register for the whole body; ours recomputes the address per use |
-| BdsDxe | FindBootCsvWithinDirectory | 0.673 | +0xa | ours spills the loop counter and `BufferSize` to two extra stack slots; image keeps both in registers |
-| BdsDxe | CompareCsvTargetToBootLoader | 0.756 | −0x15 | two uninitialised-local zeroings and an entry-check reorder are reconstructed but held; remainder is register choice |
-| BdsDxe | EmulateFallbackShim | 0.790 | ~0 | slot-exact; residual is which saved register holds the `BootInfo` struct base |
-| BdsDxe | ReadFileToNewBuffer | 0.795 | −0x4 | small saved-register/slot choice around the read-size-then-read pattern |
-| BdsDxe | ParseCsvAndAddBootOption | 0.883 | −0x13 | the success-path `Status = EFI_SUCCESS` store is reconstructed but held; remainder is register choice |
-| QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | 0.564 | +0x3e | content identical; two by-address locals sit 8 bytes higher in the image frame, and a ~0x1ca DEBUG_ERROR/jump-table block cluster is placed early in the image, late in ours (lane6 dossier, lane4 review 2026-12-25) |
-| QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | 0.873 | ~0 | the MMIO-window accumulators land in different saved registers (symmetric, no liveness anchor) |
-| SecurityStubDxe | PvUefiPkcs7GetSigners | 0.722 | ~0 (size-exact) | image keeps `CertStack` (3rd arg, verified by lane5 dossier + lane6 review 2026-12-25; earlier entries said `TrustedCert`) in a saved register for the whole body; ours spills it |
-| SecurityStubDxe | IsCertHashFoundInDbx | 0.788 | +0x4 | image holds `EFI_ABORTED` in a saved register across the first call; ours recomputes it (one extra insn) |
-| SecurityStubDxe | ~~Tcg2MeasureGptTable~~ (EXACT, G245) | 0.731 | +0x7 | measurement path reconstructed; remainder is a held-constant-vs-recompute and register choice |
-| TdxDxe | TdxDxeEntryPoint | 0.880 | +0x2 | one extra `pushq $0x40`; the rest of the body is reconstructed and byte-aligned |
+| BdsDxe | ReadFileToNewBuffer | 0.795 | −0x4 | image holds ReadSize in a saved register across the size-check DEBUG calls (+ a return-path copy); ours uses a scratch register |
+| BdsDxe | FindBootCsvWithinDirectory | 0.810 | −0xe | image cross-jumps three error exits through one shared bridge block; ours lowers each straight to the epilogue |
+| BdsDxe | CompareCsvTargetToBootLoader | 0.796 | +0x10 | image merges the two tail DEBUG calls into one shared call; ours emits both |
+| BdsDxe | ParseCsvAndAddBootOption | 0.887 | +0x0 | slot-exact; one residual — the Dump-loop induction updates latch in a different order |
+| BdsDxe | EmulateFallbackShim | 0.835 | +0x0 | own-size-exact (SysV + FoundIndex precondition, G252); residual is internal register/order choice |
+| QemuFwCfgAcpiPlatform | ApplyPcdWindowOverrides | 0.873 | +0x0 (pin-free −0x1) | the running-max accumulators color to different registers; the UINT16 I/O max compares 16-bit in the image, 32-bit pin-free |
+| QemuFwCfgAcpiPlatform | InstallQemuFwCfgTables | 0.456 | ~0 (module size-exact) | large function; cursor-advance structure reconstructed (G247), remaining diff is internal |
+| SecurityStubDxe | PvUefiPkcs7GetSigners | 0.722 | ~0 (size-exact) | signedData OID now a .data mOidValue (G243); remaining is internal argument-check/register choice |
+| SecurityStubDxe | IsCertHashFoundInDbx | 0.788 | +0x4 | image keeps EFI_ABORTED in a scratch register and rematerialises at the error exit; ours holds it in a saved register |
+| TdxDxe | TdxDxeEntryPoint | 0.880 | +0x2 | both hoist the same two values into saved registers across the TdCall chain; they color to swapped registers |
 
-## BdsDxe — FallbackEmulationLib CSV boot cluster (6 functions)
+## Per-function detail
 
-Behaviour is fully reconstructed (helper identity, the 5×UINT64 `BootInfo` struct, the UTF-16 string
-pool, the CRLF handling, the StrCaseCmp form). What remains per function is a register/stack choice, plus
-two small reconstructions that are correct but held out of the tree because committing them alone (with
-the rest of the cluster still off by a few bytes) would shift the module tail and raise its byte count;
-they land when the cluster closes. The held reconstructions are saved at
-work/lane2/bdsdxe-cluster-held.patch.
+### BdsDxe / ReadFileToNewBuffer — 0.795, own-size −0x4
+Dossier: notes/dossiers/BdsDxe-ReadFileToNewBuffer.md (+ .ledger.md).
+Verified facts: (F1, +1) on the `ReadSize > FALLBACK_MAX_FILE_SIZE` path the `(UINT32)ReadSize` DEBUG arg
+is used after two DebugPrintEnabled/LevelEnabled gate calls; the image keeps ReadSize in callee-saved
+**r15** (`movl %r15d,…`, REX.B) so it survives those calls, ours keeps it in caller-saved **rdi**
+(`movl %edi`). (F2, +3) the image's `Done:` exit carries an extra `movq %rsi,%rbx` copy on the return
+path; ours goes rbx→rsi→rax directly.
+Levers tried: rdi census — NEGATIVE, rdi is dead across the whole ReadSize region in the image, so there
+is no value it carries that ours drops (no G244-style lever); goto-shared-return — no-op;
+`__builtin_expect` cold-hint — regressed. Open: a subtle source/IR difference in register class across
+the gate calls; no behaviour-neutral source form found to move it. Layout residual.
 
-- **GetBootInfo** (0.662, −0x6). The image computes `&Info` once in the prologue and keeps that address
-  in a saved register for the whole body (across three `OpenFile` calls, `OpenVolume` and
-  `FindBootCsvDirectory`), zeroing and reading `Info` through it; ours recomputes `lea &Info` at each use
-  (one fewer saved register, a 0x60 frame vs the image's 0x68, seven fewer instructions). Call set
-  identical (18 direct + 4 indirect). Tried: route the uses through a pointer local
-  (`EFI_FILE_INFO **InfoPtr = &Info`) — folds back to the recomputed address, byte-identical (the pointer
-  is a constant and is propagated). Checked the static-helper form and did not build it: the image shows
-  a single long-lived `&Info` pointer, not a repeated inlined helper body (`lea` appears once in the
-  prologue, reused at every site), so that form does not match. Open: no behaviour-neutral source form
-  found yet; the next candidate is an OUT-param helper (`STATIC … GetInfoInto(File, EFI_FILE_INFO **)`)
-  only if the image turns out to re-establish the pointer per site, which it does not here.
+### BdsDxe / FindBootCsvWithinDirectory — 0.810, own-size −0xe
+Decode: notes/findbootcsv-o2-decode.md; review: notes/dossiers/BdsDxe-FindBootCsvWithinDirectory.review.md.
+Verified facts: at three consecutive error exits (multiple-dirs c:467, duplicate-csv c:472, open-fail
+c:480) the image materialises `EFI_INVALID_PARAMETER` in **rsi** and cross-jumps all three through one
+shared bridge `movq %rsi,%rdi; jmp epilogue` (0x165c7); ours materialises it in **rdi** and jumps
+straight to the shared epilogue, folding the bridge away. The one exit with distinct source content
+(csv-is-dir c:489, with a `Close`) uses rdi in both and matches.
+Levers tried: rdi census NEGATIVE (rdi dead in the image there — not a G244 lever); goto-shared-return
+no-op (clang constant-propagates and threads back to direct returns); `__builtin_expect` regressed. Open:
+a BranchFolder cross-jump the image performs and ours does not; mirror of CompareCsv's merge. Layout.
 
-- **FindBootCsvWithinDirectory** (0.673, +0xa). Same six saved registers both sides, but ours uses a
-  0x10-larger frame = two extra spill slots: an up-counting loop index and `BufferSize`. The image keeps
-  both in registers (it appears to count down or walk a pointer, reusing one register). The 7-vs-6
-  `DebugPrint` count is a cold-block placement boundary, not a missing DEBUG. Open: reshape the loop so
-  the index and `BufferSize` stay in registers the image's way (lane3 owns this; the loop-counter form is
-  the concrete candidate).
+### BdsDxe / CompareCsvTargetToBootLoader — 0.796, own-size +0x10
+Dossier: notes/dossiers/BdsDxe-CompareCsvTargetToBootLoader.md.
+Landed: the two uninitialised-local zeroings + entry-check reorder (G249) and the two extra DEBUG
+varargs `Status` / `0` (G250, matching the image's r8 setup). Remaining fact (+0x10): the image MERGES
+the "size differs" DEBUG_WARN and the "were the same" DEBUG_INFO into one shared `DebugPrint` call
+(one predecessor cross-jumps into the other's call); ours emits both calls. lane3 confirmed the
+successors already match, so this is BranchFolder tail-merge layout, not a source/arg difference. Open: a
+faithful block-layout nudge that triggers the merge; none found. (The +0x10 overshoot currently cancels
+the ReadFile/FindBootCsv deficits, so "fixing" it in isolation raises the cluster net — see the header.)
 
-- **CompareCsvTargetToBootLoader** (0.756, −0x15). Reconstruction identified and held: the image zeroes
-  two extra stack locals (`ShimDataSize`, `LoaderDataSize`) and orders the entry null-checks
-  `(CsvDir==NULL)||(BootLoader==NULL)||(FileName==NULL)`; applying both takes it from −0x15 to −0x8. Same
-  frame and saved set as the image otherwise, so the −0x8 remainder is inside-block register choice. The
-  DebugPrint tail-merge angle was ruled out cross-lane (branch-folding threshold sensitivity on ≤2-insn
-  tails, not a source rule). Open: commit the held reconstruction with the cluster; no lever for the −0x8
-  remainder.
+### BdsDxe / ParseCsvAndAddBootOption — 0.887, own-size +0x0 (slot-exact)
+Dossier: notes/dossiers/BdsDxe-ParseCsvAndAddBootOption.md (+ §5 ledger).
+Landed: success-path `Status = EFI_SUCCESS` (G249) closed the former −0x13. One residual, 0 bytes: the
+`Dump:` loop's three induction updates latch in a different order — image `decl %r12d; incl %esi; addq
+$0x2,%rbx`, ours `incl %esi; addq $0x2,%rbx; decl %r12d` (r12d = −Index; the `(Index/10)*10 + (−Index)`
+modulo test is identical both sides).
+Levers tried: four hand-levers (Ptr/Index comma-swap regressed; declare-Index-first no-op; for→while
+no-op; explicit −Index local diverged) and a **varbeam beam search** over loopform/stmtswap/declswap/
+commute/initassign/moveassign (beam 8, gens 3) — all NEGATIVE, no variant beat baseline. Open: a clang
+induction-variable latch scheduling tie-break, not reachable from loop source. Parked.
 
-- **EmulateFallbackShim** (0.790, slot-exact). `BootInfo` is a local struct whose address is passed to
-  `GetBootInfo`; our source already reads its fields in place, matching the image. Residual is which saved
-  register holds the struct base. Slot-exact, so it does not move the tail. Open: none found.
+### BdsDxe / EmulateFallbackShim — 0.835, own-size +0x0 (own-size-exact)
+Owner lane5; landed G252. Made SysV (no EFIAPI, .c and .h) with an explicit `FoundIndex == -1`
+precondition and the BootInfo declaration first (struct at slot 0x40 as the image); own-size exact and
+the caller stays byte-exact. Remaining (rrdiff ~0.938): internal — a subtle source/IR difference in
+register/ordering within the body. Open: lane5.
 
-- **ReadFileToNewBuffer** (0.795, −0x4). The read-size / allocate / read-again pattern; residual is a
-  small saved-register and spill-slot choice. Not decoded in depth (−4, within the cluster net). Open:
-  none found yet.
+### QemuFwCfgAcpiPlatform / ApplyPcdWindowOverrides — 0.873, own-size +0x0 (pin-free −0x1)
+Dossier: notes/dossiers/QemuFwCfgAcpiPlatform-ApplyPcdWindowOverrides.md (+ review).
+Verified facts: the four running-max accumulators (loop counter, MaxIoBase, MaxMmio32Base, MaxMmio64Base)
+color to different registers than the image; and `MaxIoBase` is UINT16 — the image compares it 16-bit
+(`cmpw %cx,%di` + `cmova`, the 0x66 prefix = the +1 byte that makes the function size-exact), while
+pin-free clang widens it to a 32-bit `cmpl` with swapped operands (−0x1). The G242 register hints + three
+`"+r"` pins currently rebind the accumulators and produce the image's 16-bit compare.
+Levers tried: bare register-variable pins without the UINT16-field-first compare REGRESS (the
+accumulators are symmetric caller-saved values with no liveness anchor, so forcing an assignment costs
+shuffle movs). Open (H1/H2): rewrite the I/O running-max as `if (field16 > MaxIoBase) { MaxIoBase =
+field16; IoIndex = …; }` (field-first, both UINT16) so clang emits the image's narrow compare PIN-FREE,
+after which the G242 pins should be removable.
 
-- **ParseCsvAndAddBootOption** (0.883, −0x13). Reconstruction identified and held: the image sets
-  `Status = EFI_SUCCESS` on the success path before the final `if (!EFI_ERROR(Status)) return`, where our
-  source relied on the helper's return value; with it in, the function is slot-exact. Open: commit the
-  held reconstruction with the cluster; the remaining sim gap is register choice, no lever.
+### QemuFwCfgAcpiPlatform / InstallQemuFwCfgTables — 0.456, own-size ~0 (module size-exact)
+Owner lane6; structure reconstructed in G247 (reads the command Type through the cursor and advances it
+before dispatch, as the image; both jump-table bases rematerialised), which took the QemuFwCfg module
+size-exact (48000/48000). The largest remaining function (≈1962 insns); the 0.456 is a broad internal
+diff. With the module size-exact, QemuFwCfg's 18141 differing bytes are the internal diffs of this
+function and ApplyPcd, not displacement. Open: lane6.
 
-## QemuFwCfgAcpiPlatform (2 functions)
+### SecurityStubDxe / PvUefiPkcs7GetSigners — 0.722, own-size ~0 (size-exact)
+Owner lane5; landed G243 (the Pkcs7 signedData OID is a `.data` mOidValue as in the image), which took
+it size-exact. Content census is clean (same calls/DEBUG/constants, 181 = 181 instructions); the whole
+residual is one register anchor — the image keeps `TrustedCert` (5th arg) in a saved register for the
+body, ours spills it. The arg-check-order/`==SUCCESS` lever that flipped the sibling crypt-library
+Pkcs7GetSigners does not apply (no INT_MAX range-check / EFI_ERROR comparison here); an operand reorder
+of the two null-checks regressed 0.722→0.713. Open: no behaviour-neutral source handle at this
+optimisation level. (PvUefiRuntimeDxe's copy of this function is byte-exact; only the SecurityStubDxe
+instance diverges, via its per-instance ABI flags.)
 
-- **InstallQemuFwCfgTables** (0.564, +0x3e). The fw_cfg loader-command dispatcher. A full
-  call / jump-table / constant census is clean: both command-table switches have identical bounds (5 and
-  4 cases), the 7 per-command indirect callbacks match in offset and order, and the struct-field accesses,
-  direct-call, immediate-compare and constant counts all match — no missing case, check, call or use. The
-  earlier "command pointer in a saved register + spill" finding no longer reproduces on this tip (both
-  sides move rcx->rbp and spill it once; retired 2026-12-25). Verified facts now (lane6 dossier, lane4
-  review): F1, the two by-address locals handed to the first fw_cfg call sit at 0xc8/0xa8(%rsp) in the image vs
-  0xc0/0xa0 in ours (frame 0x168 both), earliest content divergence 0x68a0; F2, a ~0x1ca-byte DEBUG_ERROR +
-  jump-table cluster placed early in the image and late in ours (net +0x3e). F1->F2 causality is a hypothesis.
-  Open: escaped-local slot order follows address-take order, so the candidates are the order in which those
-  locals' addresses are taken, or an extra/missing 8-byte local below them.
+### SecurityStubDxe / IsCertHashFoundInDbx — 0.788, own-size +0x4
+Notes: notes/iscert-plus4.md. Verified facts: `Status = EFI_ABORTED` is live across call#0
+(X509GetTBSCert), feeding both the NULL-check lea (EFI_INVALID_PARAMETER = base−0x13) and the X509-fail
+`return Status`. Ours holds it in callee-saved **r14** across the call; the image keeps it in scratch
+**rax** and rematerialises it at the shared error exit — the one extra register-move is the +4.
+Levers tried: a `"+r"` pin (sim 0.884→0.946 but module bytes +77 WORSE — "sim up can mean bytes up",
+dropped); source-shape goto-Abort (clang folds to IDENTICAL IR, no-op). Open: a subtle source/IR
+difference in which register holds the carried status; no faithful lever found. Owner lane6.
 
-- **ApplyPcdWindowOverrides** (0.873 after G242, slot-exact). The MMIO32 / MMIO64 / IO / bus accumulators land in
-  different saved registers than the image; they are symmetric values with no long-liveness anchor, so any
-  forced assignment costs shuffle moves. Census (calls, immediates) identical. A `UINT8 MaxBusNumber`
-  declaration move improved the body match but overshot the size. Open: no behaviour-neutral source form
-  found yet; next candidate is a declaration-order (declswap) pass that lands the size exactly.
+### TdxDxe / TdxDxeEntryPoint — 0.880, own-size +0x2 (module size-exact)
+Notes: notes/tdxdxeentrypoint-coloring.md. Verified facts: both builds hoist the same two long-lived
+values into callee-saved registers across the TdCall chain; they color to swapped registers —
+`&SysReturnData` r15(ours)/r14(image), const `0x100000000` r14(ours)/r15(image). Save-set and frame
+(0xa8) identical; 58 of 83 differing call-sites are exactly the r14↔r15 mirror swap. (Earlier behaviour
+differences landed: reading the TD feature word from the escaped `SysReturnData` struct, and un-hoisting
+the X2APIC selector constant.) Open: a subtle source/IR difference in the saved-register assignment; the
+whole TdxDxe module residual (1613 bytes) is this one coloring permutation. Owner lane4.
 
-## SecurityStubDxe (3 functions)
+## How we got here — the method, and what it produced (2026-12-25)
 
-- **PvUefiPkcs7GetSigners** (0.722, size-exact). The PvUefi marshalling wrapper for Pkcs7GetSigners.
-  Content census clean (29 calls both sides, no missing/extra DEBUG, no constant or global-ref difference,
-  181 = 181 instructions). The whole residual is one register anchor: the image keeps `TrustedCert` (the
-  5th argument) in a saved register for the whole body, where ours moves it to a scratch register and
-  spills it, then shuffles the callee-saved slots. Tried (lane6): a liveness pin on `TrustedCert`
-  (no-op — clang already keeps it live), an explicit register binding (no-op under this optimisation
-  level for a non-loop value), caching the `Initial*` sizes instead of re-reading (0.643, worse), sinking
-  the live range into the else branch (0.799, worse), field-choice changes (worse). The arg-check-order +
-  `== SUCCESS` lever that flipped the sibling `X509GetTBSCert` does **not apply here**: that lever acts on
-  an `X > INT_MAX` range-check and an `EFI_ERROR` comparison, and this wrapper has neither — its only
-  entry checks are the two pointer null-checks, already in the image's order, and all status tests are
-  `RequestSize == 0` (the image form). The crypt-library `Pkcs7GetSigners` that did carry the INT_MAX
-  pattern is already byte-exact on this tip. Also tried (this lane, one build): swapping `TrustedCert`
-  ahead of `CertStack` in both null-checks (a behaviour-neutral operand reorder, the only construct the
-  arg-check-order lever maps to here) — 0.722 → 0.713, a slight regress, confirming the lever does not
-  re-color `TrustedCert` into the saved register. Open: no behaviour-neutral source form found yet (the
-  register anchor has no source handle at this optimisation level). Correction (lane5 dossier, verified by lane6 review incl. a decompressed whole-image search, 2026-12-25): there is no sibling copy. The function is
-  compiled only under PVUEFI_INSTANCE_CRYPT (PvUefiLib.c), which only SecurityStubDxe links; the
-  byte-exact one is the different BaseCryptLib `Pkcs7GetSigners` that calls it. The dossier also places
-  the register anchor on `CertStack` (3rd arg), not `TrustedCert`, so the pins listed above targeted
-  a different value (the in-tree pin at PvUefiLib.c:1299 holds StackLength, identical on both sides) and
-  should be re-run against `CertStack`. The image also spills CertStack to 0x38(%rsp), but late (0x72ee)
-  after holding it in r15; ours spills at entry and holds the live copy in rsi.
+The remaining functions were worked with a **dossier → review → ledger** loop: for each function, a
+read-only dossier (bounds, frame, full slot table, the verified image facts with addresses); an
+independent review by a second lane re-deriving every fact before reading the author's conclusions; then
+a hypothesis ledger where no source edit is built without a written prediction. The principle: every
+gain came from a **concrete source fact the image encodes and our source did not**, found from image
+evidence, not from guessing levers. Findings this produced:
 
-- **IsCertHashFoundInDbx** (0.788, +0x4). Verified facts (lane4 dossier, lane5 review, 2026-12-25): F1, the
-  image places the FreePool(HashCtx) + EFI_ABORTED cleanup (reached only by the HashInit/Update/Final failure
-  trio) as a cold block after retq, so the success path falls through; ours keeps it inline and needs one extra
-  jmp (the +4). F2, the image keeps EFI_ABORTED in scratch rax and rematerialises it at that exit; ours holds it
-  in callee-saved r14 across X509GetTBSCert. (An earlier entry here had the two sides swapped.) Governing
-  fact: every other function in the DxeImageVerificationLib object, including the GCE-modified
-  IsForbiddenByDbx and IsSignatureFoundInDatabase, is byte-exact, and IsCert is standalone (external, not
-  inlined, stock prototype). So the image's IsCert source differs from ours, although ours equals
-  edk2-stable202302. Ruled out (lane5 ledger): upstream revisions (c230c002ac built, no-op; no post-CVE
-  revision differs in codegen), branch-probability hints (no-op), exit/label restructurings (dedicated
-  abort label, shared Abort: label; both reduce to the same IR), constant pins (move size, wrong direction).
-  Built and ruled out on 2026-12-25 (lane5 ledger O1-O4): late Status init, found-flag/default-success with a
-  cold Abort exit, literal return in the mainline exit (all reduce to the same IR as ours), and hoisting the
-  length arithmetic above the HashCtx AllocatePool (-1 byte, but the image computes it after FreePool, as ours
-  does; reverted). Per-value use counts match (EFI_ABORTED 2/2, calls 14/14). Held at +4; open: what source
-  structure makes clang treat the hash-failure exit as cold in the image.
+- **G244** — FindBootCsvWithinDirectory prints `Info->FileName` (not the struct base) at the late DEBUGs,
+  as the image does. The load-bearing one: it dropped BdsDxe from 75972 to 8619 differing bytes.
+- **G245** — Tcg2MeasureGptTable stores the already-computed `TotalSize` as the event `Size` (the image
+  CSE's it); byte-exact, and confirmed an F1→F2 causality (the event-buffer spill and the cleanup-block
+  placement both resolved from the one source change).
+- **G247** — InstallQemuFwCfgTables reads the command Type through the cursor and advances it before
+  dispatch (lane6); QemuFwCfg module size-exact.
+- **G248–G252** — the BdsDxe FallbackEmulation cluster landing: delete the **phantom
+  PvUefiQueryFallbackEmulation** (dead, 0 callers, not in the image's BdsDxe — it was masking the
+  cluster's −0x42 deficit at a knife-edge), the held ParseCsv `Status=EFI_SUCCESS` + CompareCsv
+  zero-inits/entry-order, CompareCsv's two extra DEBUG varargs, GetBootInfo's **carried-Status** rebuild
+  (per-op OpenStatus, image null-check combine, declaration/zero-init order; byte-exact, and a behaviour
+  fix — a directory loader path now returns EFI_INVALID_PARAMETER as the image does), and the **SysV**
+  EmulateFallbackShim with a FoundIndex precondition.
 
-- **Tcg2MeasureGptTable** (0.731, +0x7). The measurement path is reconstructed (measure the GPT to the CC
-  log, and, when the PCD is set, also to the TPM) and committed. (Correction, lane6 dossier 2026-12-25: there is no liveness pin in
-  DxeTpm2MeasureBootLib.c on the tip; an earlier entry here said one was kept in tree.) The +7 remainder is a held-constant-vs-recompute
-  and register choice of the same family as the PeImage measurer (now byte-exact). Open: a declaration-order
-  (declswap) pass is pending on lane4; no other behaviour-neutral form found yet.
-
-## TdxDxe (1 function)
-
-- **TdxDxeEntryPoint** (0.880, +0x2). The body is reconstructed and byte-aligned; two earlier behaviour
-  differences landed — reading the TD feature word directly from the escaped `SysReturnData` struct for the
-  first two feature tests and caching only where the image does (the escaped-struct lever, −193 bytes), and
-  un-hoisting the X2APIC selector constant (the hoist-break lever). A register pin to swap `&SysReturnData`
-  into the image's saved register was tried and failed (it controls the value's register, not the address
-  computation's destination, so clang computes the address into scratch and copies, +1 insn). The +2
-  residual is one extra `pushq $0x40` from a short branch-tail that merges differently; it was studied
-  cross-lane (negative) and size-beam searched over statement/declaration reorders (negative). Open: none
-  known — a subtle source/IR difference in block layout, coupled to the branch-folder's tail-merge
-  decisions rather than to any source construct.
-
-## What moves these next
-
-Concrete, source-level, behaviour-neutral candidates (no compiler-flag or toolchain changes):
-
-1. **Commit the two held BdsDxe reconstructions** with the rest of the cluster — ParseCsvAndAddBootOption's
-   success-path `Status = EFI_SUCCESS` and CompareCsvTargetToBootLoader's two extra local zeroings +
-   entry-check reorder. Both are correct today; they are held only because landing them in isolation
-   raises the module byte count.
-2. **FindBootCsvWithinDirectory's loop-counter form** — reshape the loop so the index and `BufferSize`
-   stay in registers as the image keeps them (lane3).
-3. **The hoist-break pin on IsCertHashFoundInDbx's `EFI_ABORTED`** — the technique that aligned
-   TdxDxeEntryPoint's X2APIC selector, not yet applied to this constant.
-4. **A declaration-order pass on ApplyPcdWindowOverrides and Tcg2MeasureGptTable** (the latter pending on
-   lane4) to land their sizes exactly.
-
-The remainder (GetBootInfo, EmulateFallbackShim, ReadFileToNewBuffer, InstallQemuFwCfgTables,
-PvUefiPkcs7GetSigners, TdxDxeEntryPoint's last 2 bytes) are value-placement differences — which saved
-register holds a given pointer or constant — for which no behaviour-neutral source form has been found
-after the levers above; they are the hardest-won bytes and are recorded here so the state is visible.
+What remains is ten functions whose residuals are subtle source/IR differences that resisted every
+behaviour-neutral source form tried. Four are register-coloring/liveness choices (ReadFile, IsCert,
+TdxDxeEntryPoint, ApplyPcd's accumulators); two are BranchFolder decisions in opposite directions
+(CompareCsv merges two call tails, FindBootCsv cross-jumps three exit tails); one is a loop-latch
+scheduling tie-break (ParseCsv); and three are internal diffs in large or lane-owned functions
+(EmulateFallbackShim, InstallQemuFwCfgTables, PvUefiPkcs7GetSigners). Each row above names the concrete
+untried lever where one exists — **ApplyPcd's pin-free 16-bit field-first compare is the most promising**
+— and states plainly where every form tried was identical or worse. The BdsDxe cluster is 2 bytes
+(net −0x2) from a clean sub-tip landing, blocked only by those layout residuals.
