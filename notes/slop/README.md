@@ -17,6 +17,12 @@ Original plans (top level until 2026-12-26)
 - `PVUEFI.md`: the first outline of PvUefiLib from the binary (superseded by the reconstructed
   `GooglePkg/Library/PvUefiLib`; its log is `tools/pvuefi-recon.md`).
 
+Superseded status documents
+- `residuals-history.md`: the per-function residual queue while modules were still differing (owners,
+  holds, levers tried); replaced by `notes/residuals.md`.
+- `release-procedure.md`: the first release-procedure draft; the release gate is now `make verify`
+  and CI (see `README.md`).
+
 Method and tooling
 - `tooling-survey.md`: survey of existing IR/MIR and "find source that compiles to this binary" tools
   (decomp-permuter, cvise, Ghidra and others) and what was adopted.

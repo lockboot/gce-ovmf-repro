@@ -4,7 +4,6 @@
 # Format: <module or module@FFS-GUID>  <source|remaining>  <reason>
 #   source      built from our source; not yet byte-identical (every non-exact function is a possible behaviour difference)
 #   remaining   a known piece of Google behaviour in it has no source yet
-# Maintained by the integrator.
 
 
 

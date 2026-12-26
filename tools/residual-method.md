@@ -81,7 +81,7 @@ For each fact, give the evidence (addresses), and say what kinds of source const
 clang -Oz. Mark each one VERIFIED-BY-REVIEWER / DISPUTED once reviewed.
 
 ## 4. Already ruled out
-Levers tried before, from notes/residuals.md, with the measured result. Re-test any whose
+Levers tried before, from notes/slop/residuals-history.md, with the measured result. Re-test any whose
 measurement was taken on a stale tree.
 
 ## 5. Hypothesis ledger
