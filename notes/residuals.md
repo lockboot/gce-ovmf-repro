@@ -1,20 +1,22 @@
 # Where the readable C still differs from the image
 
-Every module of `gce-ovmf-tdx-624ac419.fd` rebuilds byte-identically. Six functions get there only
+Every module of `gce-ovmf-tdx-624ac419.fd` rebuilds byte-identically. Four functions get there only
 through inline assembly transcribed from the image (a sibling `*Asm.c`, X64 only); built from the
 readable C beside them, each still differs from the image. This file records, for each, what differs
 and what has been tried, as the starting point for turning the assembly back into C.
 
+(Two more were here and are now closed: `IsCertHashFoundInDbx` and `PvUefiPkcs7GetSigners` build
+byte-identically from readable C as of G270 -- the first was a control-flow reconstruction fix, the
+second a stray register pin -- so both asm siblings are deleted.)
+
 Sizes are the C build's own size minus the image's; "divergent" counts differing instructions after
-relocation (`tools/fncmp.py`). All six are behaviour-identical to the image as far as review found:
+relocation (`tools/fncmp.py`). All four are behaviour-identical to the image as far as review found:
 the differences are register choice, stack-slot order, instruction scheduling and block layout.
 
 | Function | Module | C vs image | Divergent | Lift |
 |---|---|---|---|---|
 | InstallQemuFwCfgTables | QemuFwCfgAcpiPlatform | +0x2 | 1803 | G268 |
 | FindBootCsvWithinDirectory | BdsDxe | -0xe | 143 | G267 |
-| PvUefiPkcs7GetSigners | SecurityStubDxe | +0xf | 139 | G265 |
-| IsCertHashFoundInDbx | SecurityStubDxe | +0x4 | 119 | G265 |
 | ReadFileToNewBuffer | BdsDxe | -0x4 | 57 | G267 |
 | ParseCsvAndAddBootOption | BdsDxe | 0 | 3 | G267 |
 
@@ -24,10 +26,21 @@ the differences are register choice, stack-slot order, instruction scheduling an
 the image keeps the loader-table cursor in `r12` (every `0xNN(%r12)` access needs a SIB byte, about
 +90 bytes), ours keeps it in `r13` but has 53 more instructions of shuffling. Three address-taken
 locals sit in a different order among the same stack offsets (`FwCfgSize` at `0xa0` in ours, `0xa8`
-in the image). Tried: all declaration orders of ProcessCmdAllocate's locals and the top-level
-`FwCfgItem`/`FwCfgSize` (no order reaches the image's slots; one moves the function to +5); register
-pins at function, block and inner scope (each overshoots). Not yet tried: statement order inside the
-inlined helpers, and matching the cursor register and the instruction count together.
+in the image). It is in fact a wholesale frame-layout difference, not one slot: 1803 of 1909
+instructions diverge and several locals are permuted at once (`0xa0<->0xa8`, `0xa8<->0x58`,
+`0x78<->0x50`, `0x90<->0x98`), so nearly every stack reference's bytes differ. The lever is clang's
+`orderFrameObjects` *density*, not declaration order: adding one read of `FwCfgSize`
+(`__asm__ ("" :: "r" (FwCfgSize))`) moves its slot `0xa0 -> 0x98`, so the ranking is tunable from
+source; hotter = lower offset. Top-level `FwCfgSize` is cold (used only pre-loop, before the entry
+loop) yet our build ranks it hot while the image ranks it cold, so our density profile looks
+raw-access-count and the image's loop-weighted. Tried: all declaration orders of ProcessCmdAllocate's
+locals and the top-level `FwCfgItem`/`FwCfgSize` (none reaches the image's slots); register pins at
+function/block/inner scope (each overshoots); bumping a loop local's density (did not move `FwCfgSize`
+-- it is not an adjacent swap, the whole profile differs). Inlining parity confirmed (no `ProcessCmd*`
+symbols in the map). There is also a separate `__LINE__` difference (417 vs 466). This looks like a
+global codegen-heuristic difference (the kind a compiler-revision bump flips) rather than a per-local
+source tweak; the matching Chromium clang snapshot for Google's 2026-07-31 build is pruned from the
+bucket (gap `init-455` 07-17 -> `init-3356` 08-11), so that can't be tested cheaply.
 
 ## FindBootCsvWithinDirectory (GooglePkg/Library/FallbackEmulationLib)
 
@@ -38,18 +51,6 @@ paths where ours does not; and clang merges one more pair of DebugPrint calls in
 7; the DEBUG level checks match 9/9 and 10/10, so no statement is missing). The function must grow by
 14 bytes. Tried: register pins (the shared exit forms but the DebugPrint merge then overshoots),
 reduction tools (cvise only shrinks) and source-variant search (only unfaithful variants matched size).
-
-## PvUefiPkcs7GetSigners (GooglePkg/Library/PvUefiLib, crypt instance)
-
-Register pressure at the peak of the else-branch: the image packs eight values into callee-saved
-registers, ours spills two (frame `0x58` against `0x48`), adding 15 bytes. Behaviour matches since
-G256 (the size-query path returns without freeing the shared buffer, as in the image).
-
-## IsCertHashFoundInDbx (SecurityPkg/Library/DxeImageVerificationLib)
-
-Two opposing effects on one control-flow edge: the image sinks the `EFI_ABORTED` cleanup (`FreePool`)
-after the loop (-7 bytes against ours) and spills `IsFound` (+3). Every source form tried moves one
-without the other.
 
 ## ReadFileToNewBuffer (GooglePkg/Library/FallbackEmulationLib)
 

@@ -33,22 +33,24 @@ To check it yourself without building: download both files, then run
 - **This is messy.** The source was steered until the compiler produced Google's exact bytes. It is
   a reconstruction, not Google's source: names are ours, structure is our best reading, and some of it
   exists only to reproduce layout. Every patch, with its evidence and what is ours, is in `notes/PATCHES.md`.
-- **Six functions are inline assembly, not C.** Where no faithful C we could find produced the image's
+- **Four functions are inline assembly, not C.** Where no faithful C we could find produced the image's
   bytes, the function body is naked inline assembly transcribed from the image, in a sibling
-  `*Asm.c` file, with the readable C kept beside it. That is 6 of 23,460 linked functions,
-  **12,348 bytes, or 0.27% of the 4.53 MB of compiled code** in the image's 119 modules:
+  `*Asm.c` file, with the readable C kept beside it. That is 4 of 23,460 linked functions,
+  **11,058 bytes, or 0.24% of the 4.53 MB of compiled code** in the image's 119 modules:
 
   | Function | Module | Bytes | Entry |
   |---|---|---|---|
   | InstallQemuFwCfgTables | QemuFwCfgAcpiPlatform | 8,455 | G268 |
   | ParseCsvAndAddBootOption | BdsDxe | 1,046 | G267 |
   | FindBootCsvWithinDirectory | BdsDxe | 956 | G267 |
-  | PvUefiPkcs7GetSigners | SecurityStubDxe | 750 | G265 |
   | ReadFileToNewBuffer | BdsDxe | 601 | G267 |
-  | IsCertHashFoundInDbx | SecurityStubDxe | 540 | G265 |
 
-  The asm copies build on X64 only; every other architecture builds the C. Built from the C, these six
-  functions still differ from the image by a few bytes or instructions each (`notes/residuals.md`).
+  (Down from six: the two Secure-Boot crypto functions `IsCertHashFoundInDbx` and
+  `PvUefiPkcs7GetSigners` were reduced to byte-identical readable C in G270 (one was a control-flow
+  reconstruction fix, the other a stray codegen pin), so the Secure-Boot verification path is now
+  fully reviewable as C.) The asm copies build on X64 only; every other architecture builds the C.
+  Built from the C, these four functions still differ from the image by a few bytes or instructions
+  each (`notes/residuals.md`).
 - **Other scaffolding (ours)** reproduces layout rather than Google's code: the static-helper placement
   of PvUefiIsConfidential (G263) and of the 8 helpers after InstallQemuFwCfgTables (G268),
   placeholder declarations that only fix AutoGen line counts (PvUefiLib.inf; BdsDxe.inf, G266),
